@@ -71,9 +71,12 @@ tasks.register<Exec>("jpackageInstaller") {
         "--java-options", "-Xmx512m",
     )
     if (installerType != "app-image") args += listOf("--license-file", rootProject.file("server/LICENSE").absolutePath)
-    // App icon (packaging/resona-icon.*) per OS; on macOS a menu bar app with no Dock icon.
+    // App icon (packaging/resona-icon.*) for the macOS and Windows installers; on macOS a menu bar
+    // app with no Dock icon. Not for deb/rpm: an icon makes jpackage register a desktop menu entry
+    // in postinst, which fails on headless servers (no menu directory) and aborts the install.
     val icons = project.file("packaging")
-    args += listOf("--icon", File(icons, if (isMac) "resona-icon.icns" else if (isWindows) "resona-icon.ico" else "resona-icon-512.png").absolutePath)
+    if (isMac) args += listOf("--icon", File(icons, "resona-icon.icns").absolutePath)
+    if (isWindows) args += listOf("--icon", File(icons, "resona-icon.ico").absolutePath)
     if (isMac) args += listOf(
         "--mac-package-name", "Resona Server", "--mac-package-identifier", "app.resona.server",
         "--java-options", "-Dapple.awt.UIElement=true",

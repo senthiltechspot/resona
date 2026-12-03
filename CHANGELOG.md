@@ -5,6 +5,9 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 
 ## [Unreleased]
 
+### Fixed
+- The Linux `.deb` failed to install on servers without a desktop (it tried to add a menu entry).
+
 ## [0.2.3]
 
 ### Added

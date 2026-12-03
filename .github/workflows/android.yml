@@ -20,6 +20,8 @@ jobs:
           java-version: "17"
           cache: gradle
       - uses: android-actions/setup-android@v3
+        # The default also installs the retired "tools" package, which now fails.
+        with: { packages: "platform-tools" }
       - name: Install SDK
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
       - name: SEC-11 no credential-bearing URLs in logs

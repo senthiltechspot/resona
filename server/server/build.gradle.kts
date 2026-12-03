@@ -71,7 +71,14 @@ tasks.register<Exec>("jpackageInstaller") {
         "--java-options", "-Xmx512m",
     )
     if (installerType != "app-image") args += listOf("--license-file", rootProject.file("server/LICENSE").absolutePath)
-    if (isWindows) args += listOf("--win-console", "--win-menu", "--win-dir-chooser")
+    // App icon (packaging/resona-icon.*) per OS; on macOS a menu bar app with no Dock icon.
+    val icons = project.file("packaging")
+    args += listOf("--icon", File(icons, if (isMac) "resona-icon.icns" else if (isWindows) "resona-icon.ico" else "resona-icon-512.png").absolutePath)
+    if (isMac) args += listOf(
+        "--mac-package-name", "Resona Server", "--mac-package-identifier", "app.resona.server",
+        "--java-options", "-Dapple.awt.UIElement=true",
+    )
+    if (isWindows) args += listOf("--win-console", "--win-menu", "--win-dir-chooser", "--win-shortcut")
     if (installerType == "deb") args += listOf("--linux-package-name", "resona-server", "--linux-app-category", "sound")
     commandLine(args)
 }

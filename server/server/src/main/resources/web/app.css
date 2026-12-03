@@ -227,6 +227,25 @@
 .hist-bar span { display: block; height: 100%; background: var(--accent); }
 .hist-meta { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 13px; color: var(--muted); }
 .hist-time { color: var(--text); font-variant-numeric: tabular-nums; }
+.hist-device { display: inline-flex; align-items: center; gap: 4px; max-width: 180px; font-size: 12px; }
+.hist-device .ico { width: 13px; height: 13px; flex: none; }
+.hist-devices { margin: 4px 0 8px; flex-wrap: wrap; }
+.hist-devices .chip { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Playback sync: "Playing on <device>" / "Continue from <device>" above the player bar. */
+.sync-bar {
+  position: fixed; left: 50%; bottom: calc(var(--playerbar-h, 88px) + 12px); transform: translateX(-50%);
+  z-index: 40; display: flex; align-items: center; gap: 12px; max-width: min(560px, calc(100vw - 32px));
+  padding: 8px 8px 8px 14px; border-radius: 999px; background: var(--raised); color: var(--text);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .35); border: 1px solid var(--line); animation: pop .22s ease-out;
+}
+.sync-bar .ico { width: 18px; height: 18px; color: var(--accent); flex: none; }
+.sync-bar .sync-text { min-width: 0; font-size: 13px; line-height: 1.3; }
+.sync-bar .sync-text b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.sync-bar .sync-text span { color: var(--muted); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-bar .btn { flex: none; }
+.sync-bar .sync-close { flex: none; }
+@media (max-width: 640px) { .sync-bar { bottom: calc(var(--playerbar-h, 88px) + 64px); } }
 .hist-remove { opacity: 0; }
 .hist-row:hover .hist-remove, .hist-remove:focus-visible { opacity: 1; }
 .hist-more { margin: 20px 0; align-self: flex-start; }

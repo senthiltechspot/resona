@@ -18,7 +18,7 @@ const PlayHistory = (() => {
   // Each play keeps its own length: by the time a finished play is reported, the media element
   // may already hold the next track.
   function body(c) {
-    return { id: c.id || undefined, trackId: c.track.id, playedMs: Math.round(c.playedMs), durationMs: Math.round(c.durationMs), completed: c.completed, client: 'Web' };
+    return { id: c.id || undefined, trackId: c.track.id, playedMs: Math.round(c.playedMs), durationMs: Math.round(c.durationMs), completed: c.completed, client: 'Web', deviceId: R.device().id, deviceName: R.device().name };
   }
   async function send(c) {
     if (c.creating) return;
@@ -89,6 +89,13 @@ const PlayHistory = (() => {
     Player.playList([t], 0);
     if (R.isVideo(t)) location.hash = '#/video/' + encodeURIComponent(t.id);
   }
+  function deviceLabel(e) {
+    if (e.deviceId && e.deviceId === R.device().id) return 'This device';
+    return e.deviceName || e.client || '';
+  }
+  function deviceIcon(e) {
+    return /android|ios|iphone|ipad|pixel|phone|app/i.test((e.deviceName || '') + ' ' + (e.client || '')) ? 'phone' : 'monitor';
+  }
   function row(e, onRemove) {
     const t = e.track;
     const art = t ? R.trackArt(t) : R.artwork(e.title, null);
@@ -104,7 +111,7 @@ const PlayHistory = (() => {
           R.el('div', 'hist-sub ellipsis', [e.artistName, e.albumTitle ? ' · ' + e.albumTitle : '']),
           R.el('div', 'hist-bar', R.el('span', null, null, { style: { width: (e.completed ? 100 : pct) + '%' } })),
         ]),
-        R.el('div', 'hist-meta', [R.el('span', 'hist-time', when), R.el('span', 'hist-listened', listened)]),
+        R.el('div', 'hist-meta', [R.el('span', 'hist-time', when), R.el('span', 'hist-listened', listened), deviceLabel(e) ? R.el('span', 'hist-device ellipsis', [R.icon(deviceIcon(e), 'sm'), deviceLabel(e)]) : null]),
       ], { type: 'button', title: t ? 'Play again' : 'No longer in the library', onclick: () => playTrack(e) }),
       R.iconButton('close', 'Remove from history', async () => {
         const res = await R.del('/api/history/' + e.id);
@@ -120,11 +127,33 @@ const PlayHistory = (() => {
     const clearBtn = R.el('button', 'btn ghost small', [R.icon('trash', 'sm'), 'Clear history'], { type: 'button' });
     v.append(R.el('div', 'page-head-row', [R.el('h1', 'page-title', 'History'), clearBtn]));
     v.append(R.el('p', 'muted hist-note', 'What you’ve listened to and watched on this server. Only you and the server’s admins can see it.'));
+    const chips = R.el('div', 'chips hist-devices hidden', null, { role: 'group', 'aria-label': 'Filter by device' });
+    v.append(chips);
     const list = R.el('div', 'hist-list');
     const more = R.el('button', 'btn ghost hist-more hidden', 'Show more', { type: 'button' });
     v.append(list, more);
 
-    let before = null; let lastDay = null; let count = 0;
+    let before = null; let lastDay = null; let count = 0; let deviceFilter = null;
+    const reset = () => { before = null; lastDay = null; count = 0; R.clear(list); };
+    R.get('/api/history/devices').then((res) => {
+      const devices = (res.ok && res.data) || [];
+      if (devices.length < 2) return;
+      const me = R.device().id;
+      const chip = (label, id, icon) => R.el('button', 'chip' + (deviceFilter === id ? ' active' : ''), [icon ? R.icon(icon, 'sm') : null, label], {
+        type: 'button', 'aria-pressed': String(deviceFilter === id),
+        onclick: () => { deviceFilter = id; draw(); reset(); loadMore(); },
+      });
+      const draw = () => {
+        R.clear(chips);
+        chips.append(chip('All devices', null));
+        for (const d of devices) {
+          const label = d.deviceId === me ? 'This device' : d.deviceId === '' ? 'Earlier plays' : (d.deviceName || d.client || 'Unknown device');
+          chips.append(chip(label + ' · ' + d.plays, d.deviceId, /android|ios|iphone|ipad|pixel|phone|app/i.test((d.deviceName || '') + ' ' + (d.client || '')) ? 'phone' : 'monitor'));
+        }
+      };
+      draw();
+      chips.classList.remove('hidden');
+    });
     const empty = () => {
       R.clear(list);
       list.append(R.el('div', 'empty', [R.icon('history', 'lg'), R.el('h3', null, 'Nothing here yet'), R.el('p', null, 'Songs and videos you play show up here.')]));
@@ -135,7 +164,7 @@ const PlayHistory = (() => {
       more.disabled = true;
       const sk = count ? null : R.skeletonRows(6);
       if (sk) list.append(sk);
-      const res = await R.get('/api/history?limit=' + PAGE + (before ? '&before=' + before : ''));
+      const res = await R.get('/api/history?limit=' + PAGE + (before ? '&before=' + before : '') + (deviceFilter !== null ? '&deviceId=' + encodeURIComponent(deviceFilter) : ''));
       more.disabled = false;
       if (sk) sk.remove();
       if (!res.ok) { R.toast(R.errorOf(res, 'Couldn’t load your history'), true); return; }

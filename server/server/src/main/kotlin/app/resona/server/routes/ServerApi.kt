@@ -136,8 +136,11 @@ class ServerApi(
     /** Where uploaded files land (shared); scanned when uploads happen. */
     val uploadsDir: File = File(config.dataDir, "uploads")
 
-    /** Every root the server should scan: user roots + uploads (incl. youtube imports). */
-    val allScanRoots: List<ScanRoot> = config.scanRoots + ScanRoot.Local(uploadsDir)
+    /** Folders added at runtime (the desktop app's "Add music folder…"); scanned with the rest. */
+    @Volatile var extraScanRoots: List<ScanRoot> = emptyList()
+
+    /** Every root the server should scan: user roots + desktop folders + uploads (incl. imports). */
+    val allScanRoots: List<ScanRoot> get() = config.scanRoots + extraScanRoots + ScanRoot.Local(uploadsDir)
 
     private val loginAttempts = ConcurrentHashMap<String, LoginAttemptWindow>()
 
@@ -166,6 +169,7 @@ class ServerApi(
             linkImports.install(this)
             AdminRoutes(this@ServerApi).install(this)
             HistoryRoutes(this@ServerApi).install(this)
+            PlaybackSyncRoutes(this@ServerApi).install(this)
             TrackEditRoutes(this@ServerApi).install(this)
         }
     }

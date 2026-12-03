@@ -73,6 +73,13 @@ delete it under *History* in the player (one entry or everything). The server's
 admins can see everyone's plays in *Analytics* on the dashboard. Deleting a user
 deletes their history. It never leaves the server.
 
+**Devices and playback sync.** Each browser keeps a random device id (and a name
+like "Chrome on macOS") so your history can show which device a play came from,
+and so another of your devices can continue what you were playing. The server
+keeps one "now playing" record per user (song, position, queue, device). Only
+you and the server's admins can see your history; only you can read your
+playback state. Deleting a user deletes both.
+
 **Online lookups.** To find lyrics and artwork the server sends a song's title,
 artist and length to LrcLib, MusicBrainz and Cover Art Archive. For a video with
 no thumbnail whose name looks like a YouTube download, it searches YouTube for

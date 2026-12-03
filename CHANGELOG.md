@@ -5,6 +5,25 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 
 ## [Unreleased]
 
+## [0.2.3]
+
+### Added
+- **Menu bar app on macOS** (system tray on Windows and Linux desktops): shows whether the server
+  is running, opens the player and dashboard, and lists what's left to set up — the first sign-in
+  (with the generated password), adding a music folder, installing ffmpeg / yt-dlp, and allowing
+  phones on your network. Also: music folders, rescan, start at login, open data folder / log,
+  reset the admin password, quit. No Dock icon. Logs go to `<data>/logs/server.log` (the first
+  password is never written there).
+- **Play on any device**: the web player saves what you're playing; open Resona on another
+  browser and "Continue" from the same song, position and queue. Starting playback on one device
+  pauses it on the other ("Playing on …", with "Play here" to take it back).
+- **History per device**: plays record which device they came from. Your History page filters by
+  device; admins see a Devices card and a device column in the play log, for everyone or one person.
+- Artwork shows a shimmer, then a blurred preview, while it loads.
+
+### Changed
+- New Resona Server app icon for the macOS, Windows and Linux installers.
+
 ## [0.2.2]
 
 ### Added

@@ -2,7 +2,9 @@ package app.resona.server.sqlite
 
 import app.resona.server.shared.LyricsRecord
 import app.resona.server.shared.MetadataRecord
+import app.resona.server.shared.PlayDevice
 import app.resona.server.shared.PlayEvent
+import app.resona.server.shared.PlaybackState
 import app.resona.server.shared.ServerAlbum
 import app.resona.server.shared.ServerArtist
 import app.resona.server.shared.ServerSession
@@ -55,6 +57,9 @@ class ServerStore(dataDir: File) : AutoCloseable {
         ensureColumn("sessions", "last_seen_ms", "INTEGER")
         ensureColumn("sessions", "user_agent", "TEXT")
         ensureColumn("sessions", "ip", "TEXT")
+        // Which device a play came from (a per-browser/app id plus a readable name; nullable).
+        ensureColumn("play_events", "device_id", "TEXT")
+        ensureColumn("play_events", "device_name", "TEXT")
         conn.commit()
         conn.autoCommit = true
         restrictPosixPermissions(dbFile, "rw-------")
@@ -373,6 +378,7 @@ class ServerStore(dataDir: File) : AutoCloseable {
 
     fun deleteUser(userId: String) = tx {
         exec("DELETE FROM play_events WHERE user_id = ?", userId)
+        exec("DELETE FROM playback_state WHERE user_id = ?", userId)
         exec("DELETE FROM sessions WHERE user_id = ?", userId)
         exec("DELETE FROM users WHERE id = ?", userId)
     }
@@ -524,13 +530,15 @@ class ServerStore(dataDir: File) : AutoCloseable {
         durationMs: Long,
         completed: Boolean,
         client: String?,
+        deviceId: String? = null,
+        deviceName: String? = null,
     ): Long = tx {
         exec(
             "INSERT INTO play_events(user_id, track_id, title, artist_name, album_title, is_video, started_at_ms, " +
-                "played_ms, duration_ms, completed, client) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "played_ms, duration_ms, completed, client, device_id, device_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             userId, track.id, track.title, track.artistName, track.albumTitle,
             if (track.mimeType?.startsWith("video/") == true) 1 else 0,
-            startedAtMs, playedMs, durationMs, if (completed) 1 else 0, client,
+            startedAtMs, playedMs, durationMs, if (completed) 1 else 0, client, deviceId, deviceName,
         )
         query("SELECT last_insert_rowid() AS id") { it.getLong("id") }.first()
     }
@@ -544,10 +552,11 @@ class ServerStore(dataDir: File) : AutoCloseable {
         ) > 0
 
     /** Newest first. [userId] null = everyone (admin log). [beforeMs] pages backwards. */
-    fun playHistory(userId: String?, limit: Int, beforeMs: Long? = null, minPlayedMs: Long = 0): List<PlayEvent> {
+    fun playHistory(userId: String?, limit: Int, beforeMs: Long? = null, minPlayedMs: Long = 0, deviceId: String? = null): List<PlayEvent> {
         val where = mutableListOf("p.played_ms >= ?")
         val args = mutableListOf<Any?>(minPlayedMs)
         if (userId != null) { where += "p.user_id = ?"; args += userId }
+        if (deviceId != null) { where += "COALESCE(p.device_id, '') = ?"; args += deviceId }
         if (beforeMs != null) { where += "p.started_at_ms < ?"; args += beforeMs }
         args += limit.coerceIn(1, 500)
         return query(
@@ -555,6 +564,49 @@ class ServerStore(dataDir: File) : AutoCloseable {
                 "WHERE ${where.joinToString(" AND ")} ORDER BY p.started_at_ms DESC, p.id DESC LIMIT ?",
             *args.toTypedArray(),
         ) { rowToPlay(it) }
+    }
+
+    /**
+     * The devices a user (or everyone, when [userId] is null) played on, most recent first. Plays
+     * from before devices were recorded share the id "" ("Earlier plays").
+     */
+    fun playDevices(userId: String?): List<PlayDevice> = query(
+        "SELECT p.user_id, u.username, COALESCE(p.device_id, '') AS did, MAX(p.device_name) AS dname, MAX(p.client) AS client, " +
+            "COUNT(*) AS plays, SUM(p.played_ms) AS ms, MAX(p.started_at_ms) AS last_ms FROM play_events p " +
+            "LEFT JOIN users u ON u.id = p.user_id" + (if (userId != null) " WHERE p.user_id = ?" else "") +
+            " GROUP BY p.user_id, did ORDER BY last_ms DESC LIMIT 200",
+        *listOfNotNull<Any>(userId).toTypedArray(),
+    ) {
+        PlayDevice(
+            userId = it.getString("user_id")!!, username = it.getString("username"),
+            deviceId = it.getString("did") ?: "", deviceName = it.getString("dname"), client = it.getString("client"),
+            plays = it.getInt("plays"), playedMs = it.getLong("ms"), lastPlayedMs = it.getLong("last_ms"),
+        )
+    }
+
+    // --- playback sync -----------------------------------------------------------------------------
+
+    /** What [userId] last played, on which device (one row per user; the latest device wins). */
+    fun playbackState(userId: String): PlaybackState? = query(
+        "SELECT * FROM playback_state WHERE user_id = ?", userId,
+    ) {
+        PlaybackState(
+            userId = it.getString("user_id")!!, deviceId = it.getString("device_id")!!, deviceName = it.getString("device_name"),
+            trackId = it.getString("track_id"), positionMs = it.getLong("position_ms"), playing = it.getInt("playing") != 0,
+            queue = it.getString("queue").orEmpty().split('\n').filter { id -> id.isNotEmpty() }, queueIndex = it.getInt("queue_index"),
+            updatedAtMs = it.getLong("updated_at_ms"),
+        )
+    }.firstOrNull()
+
+    fun savePlaybackState(state: PlaybackState) {
+        exec(
+            "INSERT INTO playback_state(user_id, device_id, device_name, track_id, position_ms, playing, queue, queue_index, updated_at_ms) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET device_id = excluded.device_id, " +
+                "device_name = excluded.device_name, track_id = excluded.track_id, position_ms = excluded.position_ms, " +
+                "playing = excluded.playing, queue = excluded.queue, queue_index = excluded.queue_index, updated_at_ms = excluded.updated_at_ms",
+            state.userId, state.deviceId, state.deviceName, state.trackId, state.positionMs, if (state.playing) 1 else 0,
+            state.queue.joinToString("\n"), state.queueIndex, state.updatedAtMs,
+        )
     }
 
     /** Every play started at or after [sinceMs] (for analytics), oldest first. */
@@ -583,6 +635,8 @@ class ServerStore(dataDir: File) : AutoCloseable {
         durationMs = rs.getLong("duration_ms"),
         completed = rs.getInt("completed") != 0,
         client = rs.getString("client"),
+        deviceId = rs.getString("device_id"),
+        deviceName = rs.getString("device_name"),
     )
 
     fun deleteExpiredSessions() {
@@ -633,6 +687,13 @@ class ServerStore(dataDir: File) : AutoCloseable {
             """,
             "CREATE INDEX IF NOT EXISTS play_events_user_time ON play_events(user_id, started_at_ms)",
             "CREATE INDEX IF NOT EXISTS play_events_time ON play_events(started_at_ms)",
+            """
+            CREATE TABLE IF NOT EXISTS playback_state (
+                user_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, device_name TEXT, track_id TEXT,
+                position_ms INTEGER NOT NULL, playing INTEGER NOT NULL, queue TEXT, queue_index INTEGER NOT NULL,
+                updated_at_ms INTEGER NOT NULL
+            )
+            """,
             """
             CREATE TABLE IF NOT EXISTS track_overrides (
                 track_id TEXT PRIMARY KEY, title TEXT, artist_name TEXT, album_title TEXT, year INTEGER,

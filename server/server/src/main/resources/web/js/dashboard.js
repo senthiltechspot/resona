@@ -643,7 +643,7 @@
 
   // --- analytics -------------------------------------------------------------------------------
   // Built from the server's own play history; nothing is sent anywhere else.
-  const anState = { days: 30, userId: '' };
+  const anState = { days: 30, userId: '', deviceKey: '' };
   function fmtHours(ms) {
     if (ms > 0 && ms < 60000) return Math.max(1, Math.round(ms / 1000)) + ' s';
     const mins = Math.round(ms / 60000);
@@ -683,7 +683,7 @@
     const [an, users] = await Promise.all([R.get('/api/admin/analytics' + q), R.get('/api/users')]);
     sk.remove();
     if (users.ok) (users.data || []).forEach((u) => userSel.append(R.el('option', null, u.username, { value: u.id, selected: u.id === anState.userId ? true : null })));
-    userSel.addEventListener('change', () => { anState.userId = userSel.value; analytics(); });
+    userSel.addEventListener('change', () => { anState.userId = userSel.value; anState.deviceKey = ''; analytics(); });
     if (!an.ok) { failed(body, an); return; }
     const a = an.data; const t = a.totals;
 
@@ -715,14 +715,40 @@
       ]));
     }
 
+    // Devices: where each person listens, all time. Picking one filters the play log.
+    const deviceLabel = (d) => (d.deviceId === '' ? 'Earlier plays (no device recorded)' : d.deviceName || d.client || 'Unknown device');
+    const deviceSel = R.el('select', null, [R.el('option', null, 'All devices', { value: '' })], { 'aria-label': 'Device' });
+    const devicesBox = R.el('div', 'table-wrap', R.skeletonRows(3));
+    body.append(card('Devices', R.el('span', 'muted', 'All time'), devicesBox));
+    R.get('/api/admin/history/devices' + (anState.userId ? '?userId=' + encodeURIComponent(anState.userId) : '')).then((res) => {
+      R.clear(devicesBox);
+      const list = (res.ok && res.data) || [];
+      if (!list.length) { devicesBox.append(R.el('p', 'muted', 'No plays yet.')); return; }
+      const rows = list.map((d) => {
+        const key = d.userId + '|' + d.deviceId;
+        deviceSel.append(R.el('option', null, (anState.userId ? '' : (d.username || 'Deleted user') + ' · ') + deviceLabel(d), { value: key, selected: key === anState.deviceKey ? true : null }));
+        return R.el('tr', key === anState.deviceKey ? 'selected' : null, [
+          R.el('td', null, R.el('div', 'song-title', [R.icon(/android|ios|iphone|ipad|pixel|phone|app/i.test((d.deviceName || '') + ' ' + (d.client || '')) ? 'phone' : 'monitor', 'sm'), ' ', deviceLabel(d)])),
+          R.el('td', 'nowrap', d.username || 'Deleted user'),
+          R.el('td', 'nowrap', d.plays.toLocaleString() + (d.plays === 1 ? ' play' : ' plays')),
+          R.el('td', 'nowrap', fmtHours(d.playedMs)),
+          R.el('td', 'muted nowrap', R.timeAgo(d.lastPlayedMs)),
+          R.el('td', 'actions-td', R.el('button', 'btn ghost small', 'Show plays', { type: 'button', onclick: () => { deviceSel.value = key; deviceSel.dispatchEvent(new Event('change')); logCard.scrollIntoView({ behavior: 'smooth', block: 'start' }); } })),
+        ]);
+      });
+      devicesBox.append(R.el('table', 'list', [R.el('thead', null, R.el('tr', null, [R.el('th', null, 'Device'), R.el('th', null, 'Who'), R.el('th', null, 'Plays'), R.el('th', null, 'Time'), R.el('th', null, 'Last played'), R.el('th', null, '')])), R.el('tbody', null, rows)]));
+    });
+
     // Play log: every play, newest first, with paging.
     const tbody = R.el('tbody');
-    const table = R.el('table', 'list play-log', [R.el('thead', null, R.el('tr', null, [R.el('th', null, 'When'), R.el('th', null, 'Who'), R.el('th', null, 'What'), R.el('th', null, 'Played'), R.el('th', null, 'App')])), tbody]);
+    const table = R.el('table', 'list play-log', [R.el('thead', null, R.el('tr', null, [R.el('th', null, 'When'), R.el('th', null, 'Who'), R.el('th', null, 'What'), R.el('th', null, 'Played'), R.el('th', null, 'Device')])), tbody]);
     const more = R.el('button', 'btn ghost small hidden', 'Show more', { type: 'button' });
     let before = null;
+    deviceSel.addEventListener('change', () => { anState.deviceKey = deviceSel.value; before = null; R.clear(tbody); loadLog(); });
     async function loadLog() {
       more.disabled = true;
-      const res = await R.get('/api/admin/history?limit=100' + (anState.userId ? '&userId=' + encodeURIComponent(anState.userId) : '') + (before ? '&before=' + before : ''));
+      const [devUser, devId] = anState.deviceKey ? [anState.deviceKey.slice(0, anState.deviceKey.indexOf('|')), anState.deviceKey.slice(anState.deviceKey.indexOf('|') + 1)] : [anState.userId, null];
+      const res = await R.get('/api/admin/history?limit=100' + (devUser ? '&userId=' + encodeURIComponent(devUser) : '') + (devId !== null ? '&deviceId=' + encodeURIComponent(devId) : '') + (before ? '&before=' + before : ''));
       more.disabled = false;
       if (!res.ok) { R.toast(R.errorOf(res, 'Couldn’t load the play log'), true); return; }
       for (const e of res.data) {
@@ -731,7 +757,7 @@
           R.el('td', 'nowrap', e.username || 'Deleted user'),
           R.el('td', 'log-what', R.el('div', 'ellipsis', [R.el('div', 'song-title ellipsis', [e.isVideo ? R.icon('video', 'sm') : null, e.isVideo ? ' ' : null, e.title]), R.el('div', 'song-sub ellipsis', e.artistName)])),
           R.el('td', 'nowrap', e.completed ? R.el('span', 'status ok', [R.icon('check', 'sm'), 'Finished']) : R.fmtTime(e.playedMs) + (e.durationMs ? ' of ' + R.fmtTime(e.durationMs) : '')),
-          R.el('td', 'muted nowrap', e.client || '—'),
+          R.el('td', 'muted nowrap', [e.deviceName || '—', e.client && e.deviceName ? R.el('div', 'song-sub', e.client) : (!e.deviceName && e.client ? ' ' + e.client : null)]),
         ]));
       }
       if (res.data.length) before = res.data[res.data.length - 1].startedAtMs;
@@ -739,7 +765,8 @@
       if (!tbody.childNodes.length) tbody.append(R.el('tr', null, R.el('td', 'muted', 'No plays yet.', { colspan: '5' })));
     }
     more.addEventListener('click', loadLog);
-    body.append(card('Play log', null, [R.el('div', 'table-wrap', table), more]));
+    const logCard = card('Play log', deviceSel, [R.el('div', 'table-wrap', table), more]);
+    body.append(logCard);
     loadLog();
   }
 

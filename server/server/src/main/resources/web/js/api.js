@@ -209,6 +209,25 @@ const RESONA = (() => {
     return os ? browser + ' on ' + os : browser;
   }
 
+  /**
+   * This browser as a device: a random id kept in localStorage (so history and playback sync can
+   * tell devices apart) and a readable name like "Chrome on macOS".
+   */
+  let deviceCache = null;
+  function device() {
+    if (deviceCache) return deviceCache;
+    let id = null;
+    try { id = localStorage.getItem('resona.device'); } catch (e) { /* private mode */ }
+    if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
+      const bytes = new Uint8Array(12);
+      crypto.getRandomValues(bytes);
+      id = 'web-' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      try { localStorage.setItem('resona.device', id); } catch (e) { /* private mode */ }
+    }
+    deviceCache = { id, name: deviceName(navigator.userAgent) };
+    return deviceCache;
+  }
+
   // --- DOM ----------------------------------------------------------------------------------
   /** el('div', 'cls', 'text' | Node | [children], { attr: value, onclick: fn }) */
   function el(tag, className, content, attrs) {
@@ -236,6 +255,9 @@ const RESONA = (() => {
 
   const ICONS = {
     logo: 'M4 14v-4M8 18V6M12 15V9M16 20V4M20 14v-4',
+    phone: 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2',
+    monitor: 'M3 4h18v12H3zM8 20h8M12 16v4',
+    speaker: 'M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM12 6.5v.01',
     home: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
     search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5',
     history: 'M3 12a9 9 0 1 0 2.6-6.4M3 4v4h4M12 7v5l3 2',
@@ -344,10 +366,27 @@ const RESONA = (() => {
       box.append(el('span', null, letter, { 'aria-hidden': 'true' }));
     };
     if (url) {
-      const img = el('img', null, null, { alt: '', loading: opts && opts.eager ? 'eager' : 'lazy', decoding: 'async' });
-      img.addEventListener('load', () => img.classList.add('loaded'), { once: true });
+      const loading = opts && opts.eager ? 'eager' : 'lazy';
+      const img = el('img', null, null, { alt: '', loading, decoding: 'async' });
+      box.classList.add('loading');
+      // A tiny copy (about 1 KB) shows blurred while the real one loads; only for resized art.
+      const tinyUrl = /[?&]size=\d+/.test(url) ? url.replace(/([?&]size=)\d+/, '$1' + 24) : null;
+      let blur = null;
+      if (tinyUrl) {
+        blur = el('img', 'art-blur', null, { alt: '', loading, decoding: 'async', 'aria-hidden': 'true' });
+        blur.addEventListener('load', () => { if (!img.classList.contains('loaded')) { blur.classList.add('loaded'); box.classList.add('blurred'); } }, { once: true });
+        blur.addEventListener('error', () => blur.remove(), { once: true });
+        blur.src = tinyUrl;
+        box.append(blur);
+      }
+      img.addEventListener('load', () => {
+        img.classList.add('loaded');
+        box.classList.remove('loading', 'blurred');
+        if (blur) setTimeout(() => blur.remove(), 400);
+      }, { once: true });
       const track = opts && opts.track;
       img.addEventListener('error', () => {
+        box.classList.remove('loading', 'blurred');
         fallback();
         // A video with no thumbnail on the server: grab a frame here, upload it, then show it.
         if (track && isVideo(track)) captureThumbnail(track).then((ok) => {
@@ -475,7 +514,7 @@ const RESONA = (() => {
     token, user, setSession, clearSession, signOut,
     request, get, post, put, del, upload, errorOf,
     grabFrame, snapshot, streamUrl, artUrl, trackArt, albumCoverUrl, subtitleUrl, isVideo, refreshMediaToken, loadSavedMediaToken, mediaToken,
-    fmtTime, fmtLong, fmtBytes, timeAgo, fmtDate, fmtDateTime, formatOf, deviceName,
+    fmtTime, fmtLong, fmtBytes, timeAgo, fmtDate, fmtDateTime, formatOf, deviceName, device,
     el, append, clear, icon, iconButton, artwork, artworkGradientIndex, skeletonGrid, skeletonRows,
     toast, dialog, debounce,
   };

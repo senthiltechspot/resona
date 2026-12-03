@@ -23,7 +23,12 @@ import java.security.SecureRandom
 import java.util.UUID
 
 fun main(args: Array<String>) {
-    runBlocking { ServerApp(ServerConfig.fromArgs(args)).start() }
+    // Double-clicked on a desktop (the macOS/Windows/Linux installers): run with a menu bar /
+    // system tray icon that shows the status and what's left to set up. Headless: plain server.
+    val tray = app.resona.server.desktop.DesktopTray.createIfWanted(args)
+    val serverArgs = args.filterNot { it == "--tray" || it == "--no-tray" }.toTypedArray()
+    if (tray != null) { tray.run(serverArgs); return }
+    runBlocking { ServerApp(ServerConfig.fromArgs(serverArgs)).start() }
 }
 
 data class ServerConfig(
@@ -73,6 +78,8 @@ data class ServerConfig(
                                          env RESONA_RESET_ADMIN_PASSWORD=1)
               --enable-link-import       Allow importing media from links with yt-dlp (off by default,
                                          env RESONA_ENABLE_LINK_IMPORT=1)
+              --tray / --no-tray         Force or turn off the menu bar / system tray icon (on by
+                                         default when started from a desktop installer)
               --help                     Show this help
 
             Web player: http://<host>:<port>/   Dashboard: http://<host>:<port>/dashboard
@@ -123,6 +130,17 @@ data class ServerConfig(
 }
 
 class ServerApp(val config: ServerConfig) {
+    /** What the desktop tray wants to hear about. All callbacks are optional. */
+    interface Listener {
+        fun onBootstrapPassword(username: String, password: String) {}
+        fun onListening() {}
+    }
+    var listener: Listener? = null
+
+    /** Available once [start] has set the server up. */
+    @Volatile var api: ServerApi? = null
+        private set
+
     private val store = ServerStore(config.dataDir)
     private val sessions = SessionManager(store)
     private val scanner = Scanner()
@@ -143,6 +161,7 @@ class ServerApp(val config: ServerConfig) {
             enrichMetadata = { metadataEngine.enrich(it) },
         )
         api.routes()
+        this.api = api
         // Scan all roots (user-configured + uploads) in the background so the server is reachable
         // immediately; until the scan finishes it serves the library from the last run. Enrichment
         // (public APIs, slow) then runs in the background too (engines skip tracks with data).
@@ -150,10 +169,22 @@ class ServerApp(val config: ServerConfig) {
             runCatching { api.scanLibrary("startup") }.onFailure { log.warn("startup scan failed: ${it.message}") }
         }
         Runtime.getRuntime().addShutdownHook(Thread { server.stop() })
+        // Binds the port (throws when it is taken), then blocks the main thread until the server
+        // is stopped, so the process stays up (engine threads are daemons).
+        server.start(wait = false)
         log.info("listening on http://${config.host}:${config.port} (data: ${config.dataDir})")
-        // Blocks the main thread until the server is stopped, so the process stays up
-        // (the engine threads are daemons; main returning would exit the JVM).
-        server.start(wait = true)
+        listener?.onListening()
+        kotlinx.coroutines.awaitCancellation()
+    }
+
+    /** Sets a new random password for the first admin and signs it out everywhere (desktop tray). */
+    fun resetFirstAdminPassword(): Pair<String, String>? {
+        val admin = store.users().firstOrNull { it.role == ServerUser.ROLE_ADMIN } ?: return null
+        val password = randomPassword()
+        store.updateUserPassword(admin.id, BCrypt.hashpw(password, BCrypt.gensalt()))
+        store.deleteSessionsForUser(admin.id)
+        log.info("password reset for '${admin.username}' from the desktop app (existing sessions invalidated)")
+        return admin.username to password
     }
 
     private fun bootstrapAdmin() {
@@ -172,7 +203,10 @@ class ServerApp(val config: ServerConfig) {
             val user = ServerUser(id = "user-" + UUID.randomUUID(), username = username, role = ServerUser.ROLE_ADMIN, createdAtMs = System.currentTimeMillis())
             store.createUser(user, BCrypt.hashpw(password, BCrypt.gensalt()))
             log.info("admin user '$username' created")
-            if (config.adminPassword == null) println("BOOTSTRAP: login as '$username' with generated password: $password")
+            if (config.adminPassword == null) {
+                println("BOOTSTRAP: login as '$username' with generated password: $password")
+                listener?.onBootstrapPassword(username, password)
+            }
             return
         }
         if (!config.resetAdminPassword) {

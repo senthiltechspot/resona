@@ -128,8 +128,10 @@
     applyUser(R.user());
     Library.load().then(() => Library.renderSide());
     route();
+    PlaybackSync.start();
   }
   function showLogin(message) {
+    PlaybackSync.stop();
     app.classList.add('hidden');
     login.classList.remove('hidden');
     $('loginError').textContent = message || '';
@@ -164,6 +166,7 @@
 
   Player.wire();
   PlayHistory.wire();
+  PlaybackSync.wire();
 
   (async () => {
     if (!R.token()) { showLogin(''); return; }

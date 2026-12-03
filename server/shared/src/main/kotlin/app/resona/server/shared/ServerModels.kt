@@ -170,6 +170,33 @@ data class PlayEvent(
     val durationMs: Long,
     val completed: Boolean,
     val client: String?,
+    val deviceId: String? = null,
+    val deviceName: String? = null,
+)
+
+/** One device's share of a user's history. [deviceId] is "" for plays recorded before devices were. */
+data class PlayDevice(
+    val userId: String,
+    val username: String?,
+    val deviceId: String,
+    val deviceName: String?,
+    val client: String?,
+    val plays: Int,
+    val playedMs: Long,
+    val lastPlayedMs: Long,
+)
+
+/** Where a user's playback is, so another device can continue it. Queue holds track ids. */
+data class PlaybackState(
+    val userId: String,
+    val deviceId: String,
+    val deviceName: String?,
+    val trackId: String?,
+    val positionMs: Long,
+    val playing: Boolean,
+    val queue: List<String>,
+    val queueIndex: Int,
+    val updatedAtMs: Long,
 )
 
 /** A freshly issued token: the raw token is given once at login (`IssuedToken.token`);

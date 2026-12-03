@@ -441,7 +441,31 @@ const Player = (() => {
   function localStorageGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function localStorageSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } }
 
+  /** The queue as play order (track objects) and where we are in it, for playback sync. */
+  function queueState() {
+    return { tracks: s.order.map((i) => s.list[i]).filter(Boolean), index: Math.max(0, s.pos) };
+  }
+  /** Loads [list] at [index] and seeks to [positionMs] once it can; plays when [autoplay]. */
+  function resumeAt(list, index, positionMs, autoplay) {
+    if (!list || !list.length) return;
+    s.list = list.slice();
+    s.order = s.list.map((_, i) => i);
+    s.shuffle = false;
+    $('shuffleBtn').classList.remove('on'); $('shuffleBtn').setAttribute('aria-pressed', 'false');
+    s.pos = Math.max(0, Math.min(index || 0, s.list.length - 1));
+    load(s.list[s.pos], false);
+    const m = media();
+    const go = () => {
+      try { m.currentTime = Math.max(0, (positionMs || 0) / 1000); } catch (e) { /* not seekable yet */ }
+      if (autoplay) m.play().catch(() => {});
+      emit('time', positionMs || 0);
+    };
+    if (m.readyState >= 1) go(); else m.addEventListener('loadedmetadata', go, { once: true });
+    renderBar();
+  }
+
   return {
+    queueState, resumeAt,
     wire, playList, cue, toggle, next, prev, seekTo, current, isPlaying, positionMs, durationMs,
     on, parseLrc, activeLine, setLyrics, lyrics: () => s.lyrics, renderNowPlaying, leaveNowPlaying, media,
     upcoming, jumpTo, switchTo, justSwitched: () => Date.now() - (s.switchedAt || 0) < 4000, setAutoAdvance: (fn) => { s.autoAdvance = fn; },

@@ -277,8 +277,19 @@ dialog.modal::backdrop { background: rgb(0 0 0 / .6); }
 @keyframes progress-run { 0% { transform: translateX(-100%) scaleX(.3); } 50% { transform: translateX(10%) scaleX(.6); } 100% { transform: translateX(100%) scaleX(.3); } }
 
 .view.enter, .dash-main.enter { animation: rise .28s cubic-bezier(.2, .7, .3, 1) both; }
-.art img { opacity: 0; transition: opacity .35s ease; }
+.art img { opacity: 0; transition: opacity .35s ease; position: relative; z-index: 1; }
 .art img.loaded { opacity: 1; }
+/* While artwork loads: a shimmer, then a blurred 24 px copy, then the real image fades in. */
+.art.loading {
+  background: linear-gradient(90deg, var(--raised-2) 0%, color-mix(in srgb, var(--raised-2) 60%, var(--text) 8%) 50%, var(--raised-2) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+.art.loading.blurred { animation: none; }
+.art img.art-blur {
+  position: absolute; inset: 0; z-index: 0; filter: blur(12px) saturate(1.15); transform: scale(1.2);
+  transition: opacity .25s ease;
+}
 
 .skeleton {
   border-radius: 6px;
@@ -323,6 +334,7 @@ dialog.modal[open]::backdrop { animation: fade .2s ease; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; scroll-behavior: auto !important; animation: none !important; }
   .art img { opacity: 1; }
+  .art img.art-blur { display: none; }
 }
 
 /* --- Track details and artwork dialogs --------------------------------------------------------- */

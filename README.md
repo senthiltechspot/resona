@@ -43,6 +43,17 @@ Prebuilt images are published for each release: `ghcr.io/senthiltechspot/resona:
 (Intel and ARM, e.g. Raspberry Pi). It includes ffmpeg, yt-dlp and aria2c; `:<version>-slim`
 leaves them out (smaller, no link import or ffmpeg thumbnails).
 
+## Desktop app (macOS, Windows, Linux)
+
+The installers on the [releases page](https://github.com/senthiltechspot/resona/releases) run
+Resona Server as a desktop app with an icon in the **menu bar** (macOS) or **system tray**
+(Windows/Linux). Its menu shows whether the server is running and a **To do** list: your first
+sign-in (the generated admin password), adding a music folder, installing ffmpeg / yt-dlp, and
+**Allow other devices on my network** so phones can connect. It also has music folders, rescan,
+start at login, open data folder / log, reset admin password and quit. Data lives in
+`~/.resona/server`; the log in `~/.resona/server/logs/server.log`. Run the binary with
+`--no-tray` for a plain console server.
+
 ## Quick start: Linux installer (Jellyfin-style)
 
 On a systemd host, `install.sh` sets up the server end to end: it creates a `resona` system user,

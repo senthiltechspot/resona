@@ -52,10 +52,12 @@ internal class HistoryRoutes(private val api: ServerApi) {
             val track = api.store.track(obj.str("trackId").orEmpty())
                 ?: run { call.respondJson(HttpStatusCode.NotFound, errorJson("Track not found")); return@post }
             val client = obj.str("client")?.trim()?.take(40)?.takeIf { it.isNotEmpty() }
+            val deviceId = deviceIdOf(obj.str("deviceId"))
+            val deviceName = obj.str("deviceName")?.trim()?.take(80)?.takeIf { it.isNotEmpty() }
             val newId = withContext(Dispatchers.IO) {
                 api.store.insertPlay(
                     user.id, track, System.currentTimeMillis() - playedMs, playedMs,
-                    durationMs.takeIf { it > 0 } ?: track.durationMs, completed, client,
+                    durationMs.takeIf { it > 0 } ?: track.durationMs, completed, client, deviceId, deviceName,
                 )
             }
             call.respondJson(HttpStatusCode.Created, jsonOf("id" to newId))
@@ -65,8 +67,15 @@ internal class HistoryRoutes(private val api: ServerApi) {
             val user = call.requireUser() ?: return@get
             val limit = call.parameters["limit"]?.toIntOrNull()?.coerceIn(1, 200) ?: 50
             val before = call.parameters["before"]?.toLongOrNull()
-            val plays = withContext(Dispatchers.IO) { api.store.playHistory(user.id, limit, before) }
+            val device = call.parameters["deviceId"]
+            val plays = withContext(Dispatchers.IO) { api.store.playHistory(user.id, limit, before, deviceId = device) }
             call.respondJson(HttpStatusCode.OK, JsonArray(withTracks(plays)))
+        }
+
+        get("/api/history/devices") {
+            val user = call.requireUser() ?: return@get
+            val devices = withContext(Dispatchers.IO) { api.store.playDevices(user.id) }
+            call.respondJson(HttpStatusCode.OK, JsonArray(devices.map { deviceJson(it) }))
         }
 
         delete("/api/history") {
@@ -91,8 +100,16 @@ internal class HistoryRoutes(private val api: ServerApi) {
             val limit = call.parameters["limit"]?.toIntOrNull()?.coerceIn(1, 500) ?: 100
             val before = call.parameters["before"]?.toLongOrNull()
             val userId = call.parameters["userId"]?.takeIf { it.isNotBlank() }
-            val plays = withContext(Dispatchers.IO) { api.store.playHistory(userId, limit, before) }
+            val device = call.parameters["deviceId"]
+            val plays = withContext(Dispatchers.IO) { api.store.playHistory(userId, limit, before, deviceId = device) }
             call.respondJson(HttpStatusCode.OK, JsonArray(plays.map { playJson(it) }))
+        }
+
+        get("/api/admin/history/devices") {
+            call.requireAdmin() ?: return@get
+            val userId = call.parameters["userId"]?.takeIf { it.isNotBlank() }
+            val devices = withContext(Dispatchers.IO) { api.store.playDevices(userId) }
+            call.respondJson(HttpStatusCode.OK, JsonArray(devices.map { deviceJson(it) }))
         }
 
         get("/api/admin/analytics") {
@@ -175,7 +192,12 @@ internal class HistoryRoutes(private val api: ServerApi) {
         "id" to p.id, "userId" to p.userId, "username" to p.username, "trackId" to p.trackId,
         "title" to p.title, "artistName" to p.artistName, "albumTitle" to p.albumTitle, "isVideo" to p.isVideo,
         "startedAtMs" to p.startedAtMs, "playedMs" to p.playedMs, "durationMs" to p.durationMs,
-        "completed" to p.completed, "client" to p.client,
+        "completed" to p.completed, "client" to p.client, "deviceId" to p.deviceId, "deviceName" to p.deviceName,
+    )
+
+    private fun deviceJson(d: app.resona.server.shared.PlayDevice) = jsonOf(
+        "userId" to d.userId, "username" to d.username, "deviceId" to d.deviceId, "deviceName" to d.deviceName,
+        "client" to d.client, "plays" to d.plays, "playedMs" to d.playedMs, "lastPlayedMs" to d.lastPlayedMs,
     )
 
     private fun JsonObject.long(key: String): Long? = this[key]?.let { runCatching { it.jsonPrimitive.longOrNull }.getOrNull() }
@@ -194,6 +216,10 @@ internal class HistoryRoutes(private val api: ServerApi) {
 
     companion object {
         private const val MAX_MS = 24L * 60 * 60 * 1000
+        private val DEVICE_ID = Regex("^[A-Za-z0-9_-]{8,64}$")
+
+        /** A client's device id, or null when missing or not a plain random id. */
+        fun deviceIdOf(raw: String?): String? = raw?.trim()?.takeIf { DEVICE_ID.matches(it) }
 
         /** A play counts once it reached 30 seconds or half the track, or finished (scrobble rule). */
         fun counts(p: PlayEvent): Boolean =

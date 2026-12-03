@@ -29,6 +29,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ServerApiIntegrationTest {
@@ -328,6 +329,60 @@ class ServerApiIntegrationTest {
         assertEquals(0, Json.parseToJsonElement(call("GET", "/api/history", listener).second).jsonArray.size)
         store.deleteUser("u-2")
         assertEquals(0, store.playHistory(null, 50).size)
+    }
+
+    @Test
+    fun `plays are recorded per device and playback syncs between a user's devices`() {
+        store.createUser(ServerUser("u-1", "listener", ServerUser.ROLE_USER, 2L), BCrypt.hashpw("listenpass", BCrypt.gensalt()))
+        store.createUser(ServerUser("u-2", "other", ServerUser.ROLE_USER, 3L), BCrypt.hashpw("otherpass", BCrypt.gensalt()))
+        val listener = login("listener", "listenpass").second!!
+        val other = login("other", "otherpass").second!!
+        val admin = login("admin", "adminpass").second!!
+        val trackId = store.tracks().first().id
+        val tid = Json.encodeToString(kotlinx.serialization.json.JsonPrimitive.serializer(), kotlinx.serialization.json.JsonPrimitive(trackId))
+
+        // History per device: own devices for the user, everyone's for the admin; bad ids are dropped.
+        call("POST", "/api/history", listener, """{"trackId":$tid,"playedMs":6000,"deviceId":"web-aaaaaaaa","deviceName":"Chrome on macOS"}""")
+        call("POST", "/api/history", listener, """{"trackId":$tid,"playedMs":7000,"deviceId":"phone-bbbbbbbb","deviceName":"Pixel 8","client":"Android"}""")
+        call("POST", "/api/history", listener, """{"trackId":$tid,"playedMs":8000,"deviceId":"bad id!"}""")
+        call("POST", "/api/history", other, """{"trackId":$tid,"playedMs":9000,"deviceId":"web-cccccccc"}""")
+        val devices = Json.parseToJsonElement(call("GET", "/api/history/devices", listener).second).jsonArray
+        assertEquals(setOf("web-aaaaaaaa", "phone-bbbbbbbb", ""), devices.map { it.jsonObject["deviceId"]!!.jsonPrimitive.content }.toSet())
+        val phone = Json.parseToJsonElement(call("GET", "/api/history?deviceId=phone-bbbbbbbb", listener).second).jsonArray
+        assertEquals(1, phone.size)
+        assertEquals("Pixel 8", phone[0].jsonObject["deviceName"]!!.jsonPrimitive.content)
+        assertEquals(0, Json.parseToJsonElement(call("GET", "/api/history?deviceId=web-cccccccc", listener).second).jsonArray.size)
+        assertEquals(403, call("GET", "/api/admin/history/devices", listener).first)
+        assertEquals(4, Json.parseToJsonElement(call("GET", "/api/admin/history/devices", admin).second).jsonArray.size)
+        assertEquals(1, Json.parseToJsonElement(call("GET", "/api/admin/history?userId=u-1&deviceId=web-aaaaaaaa", admin).second).jsonArray.size)
+
+        // Playback sync: nothing yet, then one device saves and another reads it.
+        assertEquals(401, call("GET", "/api/playback", null).first)
+        assertTrue(Json.parseToJsonElement(call("GET", "/api/playback", listener).second).jsonObject["state"] is kotlinx.serialization.json.JsonNull)
+        assertEquals(400, call("PUT", "/api/playback", listener, """{"deviceId":"no","trackId":$tid}""").first)
+        assertEquals(404, call("PUT", "/api/playback", listener, """{"deviceId":"web-aaaaaaaa","trackId":"nope"}""").first)
+        val (saved, savedBody) = call("PUT", "/api/playback", listener, """{"deviceId":"web-aaaaaaaa","deviceName":"Chrome","trackId":$tid,"positionMs":42000,"playing":true,"queue":[$tid,$tid],"queueIndex":1,"takeover":true}""")
+        assertEquals(200, saved)
+        val webSavedAt = Json.parseToJsonElement(savedBody).jsonObject["updatedAtMs"]!!.jsonPrimitive.content.toLong()
+        val state = Json.parseToJsonElement(call("GET", "/api/playback", listener).second).jsonObject["state"]!!.jsonObject
+        assertEquals("Chrome", state["deviceName"]!!.jsonPrimitive.content)
+        assertEquals("42000", state["positionMs"]!!.jsonPrimitive.content)
+        assertEquals(2, state["queue"]!!.jsonArray.size)
+        assertEquals("Midnight City", state["track"]!!.jsonObject["title"]!!.jsonPrimitive.content)
+        // Other users never see it.
+        assertTrue(Json.parseToJsonElement(call("GET", "/api/playback", other).second).jsonObject["state"] is kotlinx.serialization.json.JsonNull)
+
+        // The phone takes over; the browser's routine save is then refused until it takes over again.
+        Thread.sleep(5)
+        assertEquals(200, call("PUT", "/api/playback", listener, """{"deviceId":"phone-bbbbbbbb","trackId":$tid,"positionMs":1000,"playing":true,"takeover":true}""").first)
+        assertEquals(409, call("PUT", "/api/playback", listener, """{"deviceId":"web-aaaaaaaa","trackId":$tid,"positionMs":52000,"playing":true,"since":$webSavedAt}""").first)
+        assertEquals(200, call("PUT", "/api/playback", listener, """{"deviceId":"phone-bbbbbbbb","trackId":$tid,"positionMs":2000,"playing":true}""").first)
+        assertEquals(200, call("PUT", "/api/playback", listener, """{"deviceId":"web-aaaaaaaa","trackId":$tid,"positionMs":3000,"playing":true,"takeover":true}""").first)
+        val now = Json.parseToJsonElement(call("GET", "/api/playback", listener).second).jsonObject["state"]!!.jsonObject
+        assertEquals("web-aaaaaaaa", now["deviceId"]!!.jsonPrimitive.content)
+
+        store.deleteUser("u-1")
+        assertNull(store.playbackState("u-1"))
     }
 
     @Test

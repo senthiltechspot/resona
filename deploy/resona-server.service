@@ -1,0 +1,28 @@
+[Unit]
+Description=Resona self-hosted music & video server
+Documentation=https://github.com/senthiltechspot/resona
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=resona
+Group=resona
+WorkingDirectory=/opt/resona
+# Written by install.sh (which keeps paths and ReadWritePaths in sync when overridden).
+# Defaults: loopback:8169, /var/lib/resona data, /srv/music media.
+EnvironmentFile=-/etc/resona/resona.env
+ExecStart=/opt/resona/bin/resona-server
+Restart=on-failure
+RestartSec=3
+
+# Hardening: the server only needs its data dir; media folders stay read-only.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/resona
+ReadOnlyPaths=/srv/music
+
+[Install]
+WantedBy=multi-user.target

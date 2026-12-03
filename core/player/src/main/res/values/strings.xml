@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="downloads_in_progress">
+        <item quantity="one">Downloading %d track</item>
+        <item quantity="other">Downloading %d tracks</item>
+    </plurals>
+    <string name="downloads_channel_name">Downloads</string>
+    <string name="downloads_channel_description">Progress for tracks you keep offline</string>
+</resources>

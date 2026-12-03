@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark light" />
+<title>Resona</title>
+<link rel="stylesheet" href="/web/tokens.css" />
+<link rel="stylesheet" href="/web/base.css" />
+<link rel="stylesheet" href="/web/app.css" />
+<link rel="stylesheet" href="/web/player.css" />
+<link rel="stylesheet" href="/web/video.css" />
+</head>
+<body>
+<div id="login" class="login-wrap hidden">
+  <form id="loginForm" class="login-card">
+    <div class="brand"><span class="brand-mark" id="loginMark"></span>Resona</div>
+    <h1>Sign in</h1>
+    <p class="sub">Your self-hosted music &amp; video server</p>
+    <label class="field">Username<input id="username" autocomplete="username" required /></label>
+    <label class="field">Password<input id="password" type="password" autocomplete="current-password" required /></label>
+    <button class="btn primary" type="submit" id="loginSubmit">Sign in</button>
+    <p id="loginError" class="error" role="alert"></p>
+  </form>
+</div>
+
+<div id="app" class="shell hidden">
+  <aside class="side" aria-label="Navigation">
+    <nav class="side-card side-nav" aria-label="Main">
+      <div class="brand"><span class="brand-mark" id="brandMark"></span>Resona</div>
+      <a href="#/home" class="nav-link" data-route="home"><span data-icon="home"></span>Home</a>
+      <a href="#/search" class="nav-link" data-route="search"><span data-icon="search"></span>Search</a>
+    </nav>
+    <section class="side-card side-library" aria-label="Your library">
+      <div class="side-head">
+        <span class="side-title"><span data-icon="library"></span>Your library</span>
+        <a href="/dashboard#/library" class="icon-btn admin-only" id="uploadLink" aria-label="Upload music" title="Upload music"><span data-icon="plus"></span></a>
+      </div>
+      <div class="chips" id="libChips" role="tablist" aria-label="Show in library">
+        <button class="chip active" data-kind="albums" role="tab" aria-selected="true">Albums</button>
+        <button class="chip" data-kind="artists" role="tab" aria-selected="false">Artists</button>
+        <button class="chip" data-kind="videos" role="tab" aria-selected="false">Videos</button>
+      </div>
+      <div class="side-list" id="libList"></div>
+    </section>
+  </aside>
+
+  <main class="main" id="main" tabindex="-1">
+    <header class="topbar" id="topbar">
+      <div class="nav-arrows">
+        <button class="icon-btn filled" id="navBack" type="button" aria-label="Go back" title="Go back"><span data-icon="back"></span></button>
+        <button class="icon-btn filled" id="navForward" type="button" aria-label="Go forward" title="Go forward"><span data-icon="forward"></span></button>
+      </div>
+      <label class="pill-input top-search" id="topSearchWrap">
+        <span data-icon="search"></span>
+        <input id="search" type="search" placeholder="What do you want to play?" aria-label="Search songs, albums and artists" autocomplete="off" />
+      </label>
+      <div class="top-actions">
+        <a class="btn light small admin-only" href="/dashboard">Dashboard</a>
+        <div class="account">
+          <button class="avatar" id="avatarBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Account"></button>
+          <div class="menu hidden" id="accountMenu" role="menu">
+            <div class="menu-head" id="menuUser"></div>
+            <a class="menu-item admin-only" role="menuitem" href="/dashboard">Server dashboard</a>
+            <a class="menu-item" role="menuitem" href="/dashboard#/account">Account &amp; password</a>
+            <button class="menu-item" role="menuitem" type="button" id="signOut">Sign out</button>
+          </div>
+        </div>
+      </div>
+    </header>
+    <div class="view" id="view"></div>
+  </main>
+
+  <footer class="playerbar" aria-label="Player">
+    <div class="np">
+      <button class="np-art-btn" id="npArtBtn" type="button" aria-label="Open now playing"></button>
+      <div class="np-text">
+        <a href="#/now-playing" class="np-title ellipsis" id="npTitle">Nothing playing</a>
+        <div class="np-artist ellipsis" id="npArtist">Pick something to start</div>
+      </div>
+    </div>
+    <div class="transport">
+      <div class="controls">
+        <button class="icon-btn" id="shuffleBtn" type="button" aria-label="Shuffle" aria-pressed="false" title="Shuffle"><span data-icon="shuffle"></span></button>
+        <button class="icon-btn" id="prevBtn" type="button" aria-label="Previous" title="Previous"><span data-icon="prev"></span></button>
+        <button class="play-btn" id="playBtn" type="button" aria-label="Play" title="Play (Space)"><span data-icon="play"></span></button>
+        <button class="icon-btn" id="nextBtn" type="button" aria-label="Next" title="Next"><span data-icon="next"></span></button>
+        <button class="icon-btn" id="repeatBtn" type="button" aria-label="Repeat: off" title="Repeat"><span data-icon="repeat"></span><span class="repeat-one hidden" id="repeatOne">1</span></button>
+      </div>
+      <div class="timeline">
+        <span id="curTime" class="tabular">0:00</span>
+        <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Seek" />
+        <span id="durTime" class="tabular">0:00</span>
+      </div>
+    </div>
+    <div class="extras">
+      <a class="icon-btn" id="lyricsBtn" href="#/now-playing/lyrics" aria-label="Lyrics" title="Lyrics"><span data-icon="lyrics"></span></a>
+      <a class="icon-btn" id="queueBtn" href="#/now-playing/queue" aria-label="Queue" title="Queue"><span data-icon="queue"></span></a>
+      <a class="icon-btn hidden" id="videoBtn" href="#/videos" aria-label="Video" title="Video"><span data-icon="video"></span></a>
+      <button class="icon-btn" id="muteBtn" type="button" aria-label="Mute" title="Mute"><span data-icon="volume"></span></button>
+      <input id="volume" type="range" min="0" max="100" value="80" aria-label="Volume" />
+    </div>
+  </footer>
+  <nav class="mobile-nav" aria-label="Main">
+    <a href="#/home" data-route="home"><span data-icon="home"></span>Home</a>
+    <a href="#/search" data-route="search"><span data-icon="search"></span>Search</a>
+    <a href="#/library" data-route="library"><span data-icon="library"></span>Library</a>
+    <a href="#/now-playing" data-route="now-playing"><span data-icon="lyrics"></span>Playing</a>
+  </nav>
+</div>
+
+<audio id="audio" preload="metadata"></audio>
+<video id="video" preload="metadata" playsinline class="hidden"></video>
+
+<script src="/web/js/api.js"></script>
+<script src="/web/js/library.js"></script>
+<script src="/web/js/player.js"></script>
+<script src="/web/js/lyrics-editor.js"></script>
+<script src="/web/js/video.js"></script>
+<script src="/web/js/app.js"></script>
+</body>
+</html>

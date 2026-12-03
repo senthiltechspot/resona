@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android TV launcher banner (320x180dp): the launcher glyph beside the wordmark on the brand colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path android:fillColor="#07110F" android:pathData="M0,0h320v180h-320z" />
+    <group android:translateX="28" android:translateY="54" android:scaleX="1.5" android:scaleY="1.5">
+        <path
+            android:fillColor="#6EE7C7"
+            android:pathData="M12,14c0,-2.2 1.8,-4 4,-4h13c5,0 9,4 9,9s-4,9 -9,9h-5l10,10h-7l-10,-10v10h-5zM18,16v6h11c1.7,0 3,-1.3 3,-3s-1.3,-3 -3,-3z" />
+    </group>
+    <!-- "Resona" set as plain strokes so the banner needs no font. -->
+    <path
+        android:strokeColor="#E6F4EF"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M120,112V68h12a11,11 0 0,1 0,22h-12M132,90l12,22
+            M152,97h22a11,15 0 1,0 -3,10
+            M198,85c-3,-4 -16,-4 -16,4s16,6 16,14s-13,9 -17,4
+            M206,97a12,15 0 1,0 24,0a12,15 0 1,0 -24,0
+            M240,112V82M240,94c0,-10 20,-14 20,4V112
+            M290,82V112M290,97a11,15 0 1,0 -22,0a11,15 0 1,0 22,0" />
+</vector>

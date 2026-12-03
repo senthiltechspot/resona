@@ -1,0 +1,35 @@
+name: Android checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - uses: android-actions/setup-android@v3
+      - name: Install SDK
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: SEC-11 no credential-bearing URLs in logs
+        run: |
+          # Auth params/headers and any URL carrying credentials must never reach a log line.
+          if grep -rnE '\.e\(|\.w\(|\.i\(|\.d\(|Log\.(e|w|i|d|v|t)\(' \
+            --include='*.kt' $(find . -path '*/src/main/*' -name '*.kt') \
+            | grep -iE 'url|token|password|secret|credential|authorization|\bt\b.*\bsalt\b' ; then
+            echo "SEC-11 violation: credential-bearing value in a log call"; exit 1
+          fi
+          echo "SEC-11 clean: no credential-bearing values in log calls"
+      - name: Verify
+        run: ./gradlew checkDesignTokens test lintDebug :app:assembleDebug --no-daemon

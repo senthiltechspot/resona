@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="downloads_in_progress">
+        <item quantity="one">%d பாடல் பதிவிறக்கப்படுகிறது</item>
+        <item quantity="other">%d பாடல்கள் பதிவிறக்கப்படுகின்றன</item>
+    </plurals>
+    <string name="downloads_channel_name">பதிவிறக்கங்கள்</string>
+    <string name="downloads_channel_description">ஆஃப்லைனில் வைத்திருக்கும் பாடல்களின் முன்னேற்றம்</string>
+</resources>

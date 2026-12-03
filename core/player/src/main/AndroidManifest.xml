@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The playback service inspects the active network to decide whether to preload upcoming
+         tracks. The app module already declares this; kept here so the library builds in isolation. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+</manifest>

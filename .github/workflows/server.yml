@@ -1,0 +1,61 @@
+name: Server checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Build and test (no Android SDK)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RESONA_SERVER_ONLY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Design tokens are up to date
+        run: ./gradlew checkDesignTokens --no-daemon
+      - name: Test server modules
+        run: ./gradlew :server:shared:test :server:scanner:test :server:lyrics:test :server:metadata:test :server:server:test --no-daemon
+      - name: Build the distribution
+        run: ./gradlew :server:server:installDist --no-daemon
+      - name: Smoke test the built server
+        run: |
+          server/server/build/install/resona-server/bin/resona-server --data-dir "$RUNNER_TEMP/data" --port 8199 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8199/health && exit 0; sleep 1; done
+          echo "server did not become healthy"; exit 1
+      - name: Check web scripts parse
+        run: for f in server/server/src/main/resources/web/js/*.js; do node --check "$f"; done
+
+  docker:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build (default, no link import)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: resona-server:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Container starts, runs as non-root and reports healthy
+        run: |
+          docker run -d --name resona -p 127.0.0.1:8169:8169 resona-server:ci
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8169/health && break; sleep 2; done
+          curl -fsS http://127.0.0.1:8169/health
+          test "$(docker exec resona id -u)" != "0"
+          docker logs resona | grep -q "BOOTSTRAP: login as"

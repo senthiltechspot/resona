@@ -1,0 +1,27 @@
+.gradle/
+.idea/
+build/
+**/build/
+local.properties
+*.iml
+.DS_Store
+captures/
+externalNativeBuild/
+.cxx/
+
+# Research and planning artifacts (not application inputs)
+output/
+tmp/
+*.pdf
+*.fig
+Untitled
+
+# Release signing — never commit keystores or their passwords
+keystore.properties
+*.jks
+*.keystore
+release/
+
+# Local agent config may contain secrets (e.g. Linear API keys)
+.kilo/kilo.json
+.kotlin/

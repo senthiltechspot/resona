@@ -1,0 +1,15 @@
+.git
+.gradle
+build
+**/build
+local.properties
+.idea
+.vscode
+output
+tmp
+*.fig
+*.jks
+keystore.properties
+resona-data
+media
+.env

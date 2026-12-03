@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark light" />
+<title>Resona Server Dashboard</title>
+<link rel="stylesheet" href="/web/tokens.css" />
+<link rel="stylesheet" href="/web/base.css" />
+<link rel="stylesheet" href="/web/dashboard.css" />
+</head>
+<body class="dash-body">
+<div id="login" class="login-wrap hidden">
+  <form id="loginForm" class="login-card">
+    <div class="brand"><span class="brand-mark" id="loginMark"></span>Resona</div>
+    <h1>Server dashboard</h1>
+    <p class="sub">Sign in to manage your server</p>
+    <label class="field">Username<input id="username" autocomplete="username" required /></label>
+    <label class="field">Password<input id="password" type="password" autocomplete="current-password" required /></label>
+    <button class="btn primary" type="submit" id="loginSubmit">Sign in</button>
+    <p id="loginError" class="error" role="alert"></p>
+  </form>
+</div>
+
+<div id="dash" class="dash hidden">
+  <aside class="dash-side" aria-label="Dashboard">
+    <div class="brand"><span class="brand-mark" id="brandMark"></span><div><div>Resona</div><div class="brand-sub">Server admin</div></div></div>
+    <nav class="dash-nav" id="dashNav" aria-label="Sections"></nav>
+    <div class="dash-side-foot">
+      <div class="who" id="who"></div>
+      <a href="/" class="btn light small">Open player</a>
+      <button class="btn ghost small" id="signOut" type="button">Sign out</button>
+    </div>
+  </aside>
+  <main class="dash-main" id="dashMain" tabindex="-1"></main>
+</div>
+
+<script src="/web/js/api.js"></script>
+<script src="/web/js/dashboard.js"></script>
+</body>
+</html>

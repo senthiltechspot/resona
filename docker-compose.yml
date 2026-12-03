@@ -1,0 +1,25 @@
+services:
+  resona:
+    build:
+      context: .
+      args:
+        # true bundles ffmpeg + yt-dlp for importing media from links (see RESONA_ENABLE_LINK_IMPORT).
+        WITH_LINK_IMPORT: ${RESONA_WITH_LINK_IMPORT:-false}
+    image: resona-server:latest
+    container_name: resona
+    restart: unless-stopped
+    ports:
+      # Only this computer can connect. To reach Resona from other devices, put a reverse proxy
+      # with HTTPS (Caddy, nginx, Traefik) in front, or change this to "8169:8169" on a trusted LAN.
+      - "127.0.0.1:8169:8169"
+    environment:
+      RESONA_ADMIN_USER: ${RESONA_ADMIN_USER:-admin}
+      # Leave empty to have a random password generated and printed once in `docker logs resona`.
+      RESONA_ADMIN_PASSWORD: ${RESONA_ADMIN_PASSWORD:-}
+      RESONA_SCAN_ROOTS: /media
+      RESONA_ENABLE_LINK_IMPORT: ${RESONA_ENABLE_LINK_IMPORT:-0}
+    volumes:
+      # Library database, sessions and uploads live here (back this up).
+      - ./resona-data:/data
+      # Your existing music/video folder. Read-only: uploads land in /data/uploads instead.
+      - ${RESONA_MEDIA_DIR:-./media}:/media:ro

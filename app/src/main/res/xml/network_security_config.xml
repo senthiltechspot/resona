@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Cleartext HTTP is permitted at the platform level because Resona connects to self-hosted music
+    servers on a home LAN, which routinely run plain http on a private IP with no certificate.
+    Android's network-security-config cannot scope this to private ranges (it takes hostnames, not
+    CIDR), so the real gate is in the app: a plain-http server (Subsonic/Jellyfin, and the Resona
+    Server) is refused unless the user ticks an explicit, per-server "Allow unencrypted HTTP"
+    consent (AccountRecord.allowCleartext). Every call the app makes to a third party (artist
+    images, lyrics, metadata) is https regardless.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -1,0 +1,85 @@
+package app.resona.core.provider
+
+import app.resona.core.model.Album
+import app.resona.core.model.Track
+import app.resona.core.model.TrackId
+
+data class RemotePlaylist(
+    val remoteId: String,
+    val name: String,
+    val revision: String? = null,
+    val trackCount: Int? = null,
+    /** Opaque artwork id; the credentialed URL is derived per render, never persisted. */
+    val coverArtId: String? = null,
+)
+
+data class LyricLine(val startMs: Long?, val text: String)
+
+/** Whether a lyric line is timed to the timeline or just a block of text. */
+enum class LyricKind { Synced, Plain }
+
+/**
+ * A lyric line tagged with its kind. `LyricKind.Synced` lines carry a timestamp and scroll with
+ * playback; `LyricKind.Plain` lines have no timestamp and render as static text (SEN-16).
+ */
+data class TimedLyricLine(val kind: LyricKind, val startMs: Long?, val text: String) {
+    val isSynced: Boolean get() = kind == LyricKind.Synced
+}
+
+interface PlaylistProvider : MusicProvider {
+    suspend fun playlists(page: PageRequest = PageRequest()): ProviderResult<ProviderPage<RemotePlaylist>>
+    suspend fun playlistTracks(
+        playlistId: String,
+        page: PageRequest = PageRequest(),
+    ): ProviderResult<ProviderPage<Track>>
+    suspend fun replacePlaylistEntries(
+        playlistId: String,
+        expectedRevision: String?,
+        remoteTrackIds: List<String>,
+    ): ProviderResult<RemotePlaylist>
+
+    /** Create an empty playlist. The server assigns the id, which the result carries back. */
+    suspend fun createPlaylist(name: String): ProviderResult<RemotePlaylist>
+
+    suspend fun renamePlaylist(playlistId: String, name: String): ProviderResult<RemotePlaylist>
+
+    suspend fun deletePlaylist(playlistId: String): ProviderResult<Unit>
+}
+
+interface LyricsProvider : MusicProvider {
+    /**
+     * Lines tagged with whether they are synced or plain.
+     *
+     * [artist] and [title] are optional hints: some servers only expose lyrics through a
+     * name-matched lookup rather than by track id, so passing them widens coverage.
+     */
+    suspend fun lyrics(
+        trackId: TrackId,
+        artist: String? = null,
+        title: String? = null,
+    ): ProviderResult<List<TimedLyricLine>>
+}
+
+interface ArtistProvider : MusicProvider {
+    suspend fun artistAlbums(artistId: String): ProviderResult<ProviderPage<Album>>
+}
+
+/**
+ * Rebuilds an artwork URL from the stored artwork id. Only the id is persisted — the URL carries
+ * per-request credentials (SEC-11), so it is derived at render time and never written to the
+ * database.
+ */
+interface ArtworkProvider : MusicProvider {
+    fun artworkUri(artworkId: String, size: Int? = null): String
+}
+
+interface FavoritesProvider : MusicProvider {
+    suspend fun setFavorite(trackId: TrackId, favorite: Boolean): ProviderResult<Unit>
+}
+
+interface ScrobbleProvider : MusicProvider {
+    suspend fun reportPlayback(trackId: TrackId, playedAtEpochMs: Long, completed: Boolean): ProviderResult<Unit>
+}
+
+fun MusicProvider.supports(capability: ProviderCapabilities.() -> Capability): Boolean =
+    capabilities.capability() == Capability.Supported

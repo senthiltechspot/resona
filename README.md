@@ -1,0 +1,232 @@
+# Resona
+
+Resona is a **self-hosted music & video server** plus players: the server owns your library,
+users, sessions, lyrics and artwork, and you listen from any browser or from the Android app.
+Think Navidrome/Jellyfin, but one small server you run yourself with no accounts, ads or
+telemetry. See [ADR-003](docs/architecture/ADR-003-self-hosted-server.md) and
+[`docs/traceability-register.md`](docs/traceability-register.md).
+
+## What you get
+
+- **Library**: scan folders, a WebDAV share, or upload files in the dashboard; tags are read from
+  the files, and MusicBrainz/LrcLib/YouTube lookups fill in artwork, metadata and lyrics.
+- **Web player** at `/`: albums, artists, songs, recently added and search; audio **and video**
+  playback, queue, seek/volume, synced lyrics, OS media-key support. Works in Chrome/Firefox/Safari
+  on **Linux, macOS and Windows** with nothing to install.
+- **Dashboard** at `/dashboard`: create/delete users, reset passwords, upload audio/video files,
+  import media from a YouTube URL, and rescan the library.
+- **Android app**: connect with the server URL + any server account (username + password).
+
+## Quick start: Docker (recommended)
+
+```bash
+cp .env.example .env          # optionally set RESONA_ADMIN_PASSWORD and RESONA_MEDIA_DIR
+mkdir -p media                # your existing music/video folder, or point RESONA_MEDIA_DIR at it
+docker compose up -d --build
+docker logs resona | grep BOOTSTRAP   # the generated admin password, if you didn't set one
+```
+
+Open <http://localhost:8169> for the player and <http://localhost:8169/dashboard> for admin.
+The media folder is mounted **read-only** at `/media`; uploads and the database live in
+`./resona-data` (back that up). The container runs as a non-root user.
+
+The port is published on **127.0.0.1 only**, so other devices can't reach it yet. Put a reverse
+proxy with HTTPS in front (Caddy, nginx, Traefik), or on a trusted LAN change the port mapping in
+`docker-compose.yml` to `"8169:8169"`.
+
+Prebuilt images are published for each release: `ghcr.io/senthiltechspot/resona:<version>`
+(Intel and ARM, e.g. Raspberry Pi), plus `:<version>-link-import` with yt-dlp included.
+
+## Quick start: Linux installer (Jellyfin-style)
+
+On a systemd host, `install.sh` sets up the server end to end: it creates a `resona` system user,
+installs the distribution to `/opt/resona`, puts data in `/var/lib/resona`, config in
+`/etc/resona/resona.env`, scans `/srv/music` and installs the systemd unit. Add
+`--with-link-import` to also install `ffmpeg` + `yt-dlp` and turn on link imports. It is
+idempotent — re-run it to upgrade.
+
+From a source checkout (needs JDK 17):
+
+```bash
+./install.sh                         # builds with RESONA_SERVER_ONLY=1, then installs
+```
+
+From a prebuilt `installDist` directory or release archive (no source checkout needed):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/senthiltechspot/resona/main/install.sh -o install.sh
+chmod +x install.sh
+./install.sh --dist-dir /path/to/resona-server
+```
+
+The first run prompts for an admin password (or use `RESONA_ADMIN_PASSWORD`); when neither is
+available a random one is generated and printed once. The server binds `127.0.0.1:8169` by
+default. For LAN access set `RESONA_HOST=0.0.0.0` in `/etc/resona/resona.env` and put a TLS
+reverse proxy in front — do not expose plain HTTP.
+
+Useful flags: `--prefix`, `--data-dir`, `--config-dir`, `--media-dir`, `--host`, `--port`,
+`--user`, `--admin-user`, `--with-link-import`, `--no-service`, `--dry-run` (with `--dist-dir`).
+To remove the service and binaries while keeping your library:
+
+```bash
+sudo ./install.sh --uninstall        # add --purge-data to delete data + config too
+```
+
+## Quick start: native (Linux, macOS, Windows)
+
+Requires **JDK 17** (no Android SDK needed for the server).
+
+```bash
+./gradlew :server:server:installDist
+server/server/build/install/resona-server/bin/resona-server --scan-root /path/to/music
+```
+
+On Windows use `server\server\build\install\resona-server\bin\resona-server.bat`. Release
+archives: `./gradlew :server:server:distZip` (or `distTar`).
+
+| Option | Env var | Default |
+| --- | --- | --- |
+| `--host` | `RESONA_HOST` | `127.0.0.1` |
+| `--port` | `RESONA_PORT` | `8169` |
+| `--data-dir` | `RESONA_DATA_DIR` | `~/.resona/server` |
+| `--scan-root` (repeatable) | `RESONA_SCAN_ROOTS` (path-separated) | none |
+| `--webdav-url/user/pass` | `RESONA_WEBDAV_URL/USER/PASS` | none |
+| `--admin-user` | `RESONA_ADMIN_USER` | `resona-admin` |
+| `--admin-password` | `RESONA_ADMIN_PASSWORD` | generated |
+| `--reset-admin-password` | `RESONA_RESET_ADMIN_PASSWORD=1` | off |
+| `--enable-link-import` | `RESONA_ENABLE_LINK_IMPORT=1` | off |
+
+A configured admin password must be at least 8 characters; placeholders such as `change-me` and
+commonly guessed passwords are refused (the server exits with an explanation).
+
+`resona-server --help` prints the same list.
+
+### First run
+
+If no users exist, the server creates an admin. With `--admin-user/--admin-password` (or the env
+vars) that is the account you chose; otherwise a password is printed once:
+
+```
+BOOTSTRAP: login as 'resona-admin' with generated password: <password>
+```
+
+Sign in at `/dashboard`, create accounts for everyone else, then hand out the server URL.
+
+### Forgot the admin password
+
+Passwords are stored as BCrypt hashes, so they cannot be read back. Reset one instead (the
+account keeps its library, users and uploads):
+
+```bash
+resona-server --data-dir <same data dir> --admin-user <name> --admin-password <new> --reset-admin-password
+```
+
+Or with Docker Compose, add to `.env` and restart:
+
+```
+RESONA_ADMIN_USER=admin
+RESONA_ADMIN_PASSWORD=a-new-strong-password
+RESONA_RESET_ADMIN_PASSWORD=1
+```
+
+Existing signed-in sessions are invalidated by the reset. Run without the reset flag afterwards so
+the password is not reapplied on every start.
+
+## Installers
+
+Each release on [GitHub](https://github.com/senthiltechspot/resona/releases) includes installers
+that bundle their own Java runtime: `.deb` and `.rpm` for Linux and `.msi` for Windows, plus a plain
+`.zip`/`.tar` for any OS with Java 17 (including macOS), and a `SHA256SUMS` file to check downloads.
+
+- **Windows**: the installer is not code-signed yet, so SmartScreen may say "Windows protected your
+  PC". Choose **More info → Run anyway** after checking the file against `SHA256SUMS`.
+- **macOS**: a `.dmg` is paused until the project has an Apple Developer ID. Use Docker or the
+  `.zip` with Java 17 (`bin/resona-server`). Build one yourself with
+`RESONA_SERVER_ONLY=1 ./gradlew :server:server:jpackageInstaller -PinstallerType=dmg` (use the
+type for your OS: `deb`, `rpm`, `dmg`, `msi`).
+
+## Playing music
+
+- **Browser (Linux/macOS/Windows)**: open `http://<server>:8169/`, sign in, click any track.
+  Video files open in a player overlay; audio keeps playing while you browse.
+- **Android**: build with `./gradlew :app:assembleDebug`, then connect with the server URL,
+  username and password. Cleartext HTTP is allowed only if you opt in per account (LAN use).
+
+## Importing from links (optional, off by default)
+
+The dashboard can download media from a link with `yt-dlp` into the uploads folder. It is **off
+by default**: turn it on with `--enable-link-import` / `RESONA_ENABLE_LINK_IMPORT=1`, and install
+`yt-dlp` + `ffmpeg` (the `:<version>-link-import` Docker image and `install.sh
+--with-link-import` include them; `RESONA_YTDLP_PATH` points at a custom binary). Choose
+**Audio (MP3)**, **Video (MP4)** or **Both**; files get embedded thumbnail + metadata. Long downloads are bounded by
+`RESONA_YTDLP_TIMEOUT_SECONDS` (default `900`). Only download content you have the right to use
+on your server.
+
+## Lyrics
+
+Lyrics load automatically: a sidecar `.lrc`/`.txt` next to the media file wins, otherwise the
+server queries LrcLib in the background (YouTube titles are cleaned first, so
+"Song (Official Video) | Label" still matches). In the web player open **Aa** to:
+
+- **Find online** — browse LrcLib matches (synced/plain + duration) and apply one.
+- **Edit** — paste or fix LRC, insert a timestamp at the current playback position, save, or
+  remove lyrics. Saved lyrics are stored on the server and shared by all clients.
+
+`GET /api/lyrics`, `GET /api/lyrics/search`, `GET /api/lyrics/candidate`,
+`POST /api/lyrics/fetch`, `PUT /api/lyrics` and `DELETE /api/lyrics` (all `?trackId=`).
+
+## HTTPS and remote access
+
+Keep the server on `127.0.0.1` and put a TLS reverse proxy in front of it (Caddy example):
+
+```
+music.example.com {
+    reverse_proxy 127.0.0.1:8169
+}
+```
+
+nginx: proxy `/` to `http://127.0.0.1:8169` with `proxy_set_header Host $host;` and
+`proxy_buffering off;` (streaming). Then open `https://music.example.com`.
+
+## Running as a service
+
+`install.sh` installs the hardened `deploy/resona-server.service` unit (read-only media, writable
+data dir) and starts it for you. For a manual install, copy the unit to
+`/etc/systemd/system/`, adjust the paths if needed, then:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now resona-server
+```
+
+## Verify / build
+
+```bash
+./gradlew test lintDebug :app:assembleDebug        # Android + all modules
+RESONA_SERVER_ONLY=1 ./gradlew :server:server:installDist   # server without an Android SDK
+```
+
+## Docs
+
+- [ADR-003](docs/architecture/ADR-003-self-hosted-server.md) — server architecture and API.
+- [`docs/architecture.md`](docs/architecture.md), [`docs/data-model.md`](docs/data-model.md)
+- [`docs/security-and-privacy.md`](docs/security-and-privacy.md) — SEC-16..23.
+- [`docs/traceability-register.md`](docs/traceability-register.md) — delivered vs deferred.
+
+## Contributing
+
+Bug reports, fixes and translations are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md)
+first; every commit needs a DCO sign-off (`git commit -s`). Report security problems privately
+as described in [`SECURITY.md`](SECURITY.md), not in public issues.
+
+## License
+
+Resona is free and open source, under two licences:
+
+- **Resona Server** (everything in [`server/`](server/)) is licensed under the
+  [GNU AGPL v3.0](server/LICENSE). If you run a modified server for other people, you must
+  offer them its source code.
+- **The apps and shared libraries** (everything else, including the Android app) are licensed
+  under the [Apache License 2.0](LICENSE).
+
+Third-party notices are in [`NOTICE.md`](NOTICE.md).

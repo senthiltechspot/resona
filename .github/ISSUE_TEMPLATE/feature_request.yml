@@ -1,0 +1,40 @@
+name: Feature request
+description: Suggest an improvement or a new feature
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the situation first, before the solution.
+      placeholder: "When I import an album, I have to fix the lyrics timing for every song by hand…"
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: What would you like to happen?
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Where does it belong?
+      multiple: true
+      options:
+        - Android app
+        - Web player
+        - Server dashboard
+        - Resona Server
+        - Installation / packaging
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds you've tried
+  - type: checkboxes
+    id: principles
+    attributes:
+      label: Fits Resona's principles
+      options:
+        - label: This doesn't need a central account, analytics or telemetry.
+          required: true

@@ -397,6 +397,21 @@ const Player = (() => {
     $('shuffleBtn').addEventListener('click', () => setShuffle(!s.shuffle));
     $('repeatBtn').addEventListener('click', cycleRepeat);
     $('npArtBtn').addEventListener('click', () => { location.hash = '#/now-playing'; });
+    // On a phone the whole player bar opens the full player, like the app's mini player. Taps on its own
+    // controls (play, next, seek, like…) keep doing their job; a swipe up opens it too.
+    const bar = document.querySelector('.playerbar');
+    const compact = window.matchMedia('(max-width: 900px)');
+    const openFull = () => { if (s.current && !location.hash.startsWith('#/now-playing')) location.hash = '#/now-playing'; };
+    bar.addEventListener('click', (e) => {
+      if (!compact.matches || e.target.closest('button, input, a, [role="slider"]')) return;
+      openFull();
+    });
+    let touchY = null;
+    bar.addEventListener('touchstart', (e) => { touchY = e.target.closest('input') ? null : e.touches[0].clientY; }, { passive: true });
+    bar.addEventListener('touchend', (e) => {
+      if (touchY != null && compact.matches && touchY - e.changedTouches[0].clientY > 40) openFull();
+      touchY = null;
+    }, { passive: true });
     const seek = $('seek');
     seek.addEventListener('input', () => {
       seek.dataset.dragging = '1';

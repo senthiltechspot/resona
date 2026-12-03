@@ -3,9 +3,23 @@
 All notable changes to Resona. Versions follow [semantic versioning](https://semver.org/);
 the server and the Android app share one version (`resonaVersion` in `gradle.properties`).
 
-## [Unreleased]
+## [0.2.4]
+
+### Changed
+- Link import: "Both" is replaced by **Video + music (one MP4)**. It saves a single file that plays
+  as a video, as music, or as music with lyrics, instead of a separate MP3 and MP4. Older clients
+  that still send `format=both` get the single MP4 too.
+- Web player: whatever is playing is marked live everywhere it appears: album, artist and song
+  cards, home tiles, videos, the top search result and "Keep watching". These show "Playing" or
+  "Paused", and their play button pauses instead of starting over.
+- Web player: albums, artists, videos and the desktop library sidebar can be sorted (recently
+  added, A–Z, artist, year, most songs). The choice is remembered.
+- Phone layout: tapping or swiping up anywhere on the mini player opens the full player.
 
 ### Fixed
+- Album art could show only a strip of the cover on slow connections. Covers now appear only
+  after they have fully loaded.
+- The search "Top result" button overlapped long titles and artist/label names.
 - The Linux `.deb` failed to install on servers without a desktop (it tried to add a menu entry).
 - After an upgrade, browsers could keep running the old player and dashboard scripts for hours
   behind proxies that rewrite cache headers (e.g. Cloudflare). Script and style URLs now carry a

@@ -348,7 +348,7 @@ const VideoView = (() => {
     if (pct) box.append(R.el('div', 'vprog', R.el('span', null, null, { style: { width: pct + '%' } })));
     return box;
   }
-  function play(list, t) { Player.playList(list, list.indexOf(t)); location.hash = '#/video/' + encodeURIComponent(t.id); }
+  function play(list, t) { const c = Player.current(); if (!c || c.id !== t.id) Player.playList(list, list.indexOf(t)); location.hash = '#/video/' + encodeURIComponent(t.id); }
 
   let sortBy = 'recent';
   async function page() {
@@ -380,11 +380,11 @@ const VideoView = (() => {
           R.el('div', 'vcontinue-title', cont.title),
           R.el('div', 'muted', cont.artistName + ' · ' + R.fmtTime(cont.durationMs)),
           R.el('div', 'btn-row', [
-            R.el('button', 'btn primary', [R.icon('play', 'sm'), 'Resume'], { type: 'button', onclick: () => play(sorted, cont) }),
-            R.el('button', 'btn', 'Start over', { type: 'button', onclick: () => { saveResume(cont, 0, 0); play(sorted, cont); } }),
+            R.el('button', 'btn primary resume-btn', [R.icon('play', 'sm'), 'Resume'], { type: 'button', onclick: () => { const c = Player.current(); if (c && c.id === cont.id) Player.toggle(); else play(sorted, cont); } }),
+            R.el('button', 'btn', 'Start over', { type: 'button', onclick: () => { saveResume(cont, 0, 0); const c = Player.current(); if (c && c.id === cont.id) Player.seekTo(0); else play(sorted, cont); } }),
           ]),
         ]),
-      ]));
+      ], { 'data-track-id': cont.id }));
     }
     const grid = R.el('div', 'vgrid');
     sorted.forEach((t) => grid.append(R.el('a', 'vcard', [
@@ -393,8 +393,9 @@ const VideoView = (() => {
         R.el('span', 'avatar-sm', (t.artistName || '?').charAt(0).toUpperCase(), { style: { background: ['#E0A458', '#2FD67B', '#7E8BC4', '#D77A8F'][R.artworkGradientIndex(t.artistName)] } }),
         R.el('div', 'ellipsis', [R.el('div', 'vcard-title', t.title), R.el('div', 'muted', [t.artistName, t.addedAtMs ? 'Added ' + R.fmtDate(t.addedAtMs) : null].filter(Boolean).join(' · '))]),
       ]),
-    ], { href: '#/video/' + encodeURIComponent(t.id), onclick: (e) => { e.preventDefault(); play(sorted, t); } })));
+    ], { href: '#/video/' + encodeURIComponent(t.id), 'data-track-id': t.id, onclick: (e) => { e.preventDefault(); play(sorted, t); } })));
     v.append(R.el('section', 'section', [R.el('div', 'section-head', R.el('h2', null, 'All videos')), grid]));
+    Library.markPlaying();
   }
 
   return { open, leave, page, thumb, isActive: () => active };

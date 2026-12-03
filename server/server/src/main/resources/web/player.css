@@ -139,7 +139,7 @@
   .shell { grid-template-rows: minmax(0, 1fr) auto auto; grid-template-areas: "main" "player" "mnav"; }
   .playerbar {
     height: auto; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 8px 12px 6px;
-    background: var(--raised-2); margin: 0 8px; border-radius: 8px; position: relative;
+    background: var(--raised-2); margin: 0 8px; border-radius: 8px; position: relative; cursor: pointer;
   }
   .playerbar .timeline { position: absolute; left: 8px; right: 8px; bottom: 0; max-width: none; }
   .playerbar .timeline span { display: none; }

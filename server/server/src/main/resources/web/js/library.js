@@ -181,20 +181,21 @@ const Library = (() => {
 
   function playFab(label, onclick, small) {
     const b = R.el('button', 'play-fab' + (small ? ' sm' : ''), R.icon('play'), { type: 'button', 'aria-label': label, title: label });
-    b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onclick(); });
+    // On the card of what is already playing, the button pauses and resumes instead of starting over.
+    b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (b.closest('.is-live')) Player.toggle(); else onclick(); });
     return b;
   }
 
   function albumCard(album) {
     const tracks = state.byAlbum.get(album.id) || [];
-    const card = R.el('a', 'card', null, { href: '#/album/' + encodeURIComponent(album.id) });
+    const card = R.el('a', 'card', null, { href: '#/album/' + encodeURIComponent(album.id), 'data-album-id': album.id });
     const wrap = R.el('div', 'card-art-wrap', [R.artwork(album.title, coverUrl(album.id)), playFab('Play ' + album.title, () => Player.playList(tracks, 0), true)]);
     card.append(wrap, R.el('div', 'card-title ellipsis', album.title), R.el('div', 'card-sub', [album.year, album.artistName].filter(Boolean).join(' · ') || 'Album'));
     return card;
   }
   function artistCard(artist) {
     const tracks = state.byArtist.get(artist.id) || [];
-    const card = R.el('a', 'card', null, { href: '#/artist/' + encodeURIComponent(artist.id) });
+    const card = R.el('a', 'card', null, { href: '#/artist/' + encodeURIComponent(artist.id), 'data-artist-id': artist.id });
     const cover = tracks.find((t) => t.albumId);
     const wrap = R.el('div', 'card-art-wrap', [R.artwork(artist.name, cover ? coverUrl(cover.albumId) : null, 'round'), playFab('Play ' + artist.name, () => Player.playList(tracks, 0), true)]);
     card.append(wrap, R.el('div', 'card-title ellipsis', artist.name), R.el('div', 'card-sub', 'Artist'));
@@ -204,12 +205,12 @@ const Library = (() => {
     if (R.isVideo(track)) {
       // Videos get 16:9 thumbnails and open the video player page.
       const vcard = R.el('a', 'vcard', [VideoView.thumb(track), R.el('div', 'vcard-meta', R.el('div', 'ellipsis', [R.el('div', 'vcard-title', track.title), R.el('div', 'muted', track.artistName)]))], {
-        href: '#/video/' + encodeURIComponent(track.id),
-        onclick: (e) => { e.preventDefault(); Player.playList(list, list.indexOf(track)); location.hash = '#/video/' + encodeURIComponent(track.id); },
+        href: '#/video/' + encodeURIComponent(track.id), 'data-track-id': track.id,
+        onclick: (e) => { e.preventDefault(); if (!isCurrent(track)) Player.playList(list, list.indexOf(track)); location.hash = '#/video/' + encodeURIComponent(track.id); },
       });
       return vcard;
     }
-    const card = R.el('a', 'card', null, { href: '#/now-playing', onclick: (e) => { e.preventDefault(); Player.playList(list, list.indexOf(track)); } });
+    const card = R.el('a', 'card', null, { href: '#/now-playing', 'data-track-id': track.id, onclick: (e) => { e.preventDefault(); if (isCurrent(track)) location.hash = '#/now-playing'; else Player.playList(list, list.indexOf(track)); } });
     const wrap = R.el('div', 'card-art-wrap', [R.trackArt(track), playFab('Play ' + track.title, () => Player.playList(list, list.indexOf(track)), true)]);
     card.append(wrap, R.el('div', 'card-title ellipsis', track.title), R.el('div', 'card-sub', [R.isVideo(track) ? 'Video' : null, track.artistName].filter(Boolean).join(' · ')));
     return card;
@@ -299,7 +300,11 @@ const Library = (() => {
       row.classList.toggle('playing', on);
       const n = row.querySelector('.num .n');
       if (!n) return;
-      if (on) {
+      const eq = n.querySelector('.eq');
+      if (on && eq) {
+        eq.classList.toggle('paused', !playing);
+        eq.setAttribute('aria-label', playing ? 'Playing' : 'Paused');
+      } else if (on) {
         R.clear(n);
         n.append(R.el('span', 'eq' + (playing ? '' : ' paused'), [R.el('i'), R.el('i'), R.el('i')], { 'aria-label': playing ? 'Playing' : 'Paused' }));
       } else if (n.querySelector('.eq')) {
@@ -309,7 +314,51 @@ const Library = (() => {
     document.querySelectorAll('.side-item').forEach((item) => {
       item.classList.toggle('active', !!cur && (item.dataset.albumId === cur.albumId || item.dataset.trackId === cur.id));
     });
+    // Cards and tiles for the playing song, its album or its artist show a live equaliser, and their play
+    // button turns into pause, wherever they appear (home, search, grids, videos).
+    document.querySelectorAll('.card, .quick, .vcard, .top-result, .vcontinue').forEach((el) => {
+      const d = el.dataset;
+      const on = !!cur && ((d.trackId && d.trackId === cur.id) || (d.albumId && d.albumId === cur.albumId) || (d.artistId && d.artistId === cur.artistId));
+      el.classList.toggle('is-live', on);
+      el.classList.toggle('live-paused', on && !playing);
+      const host = el.querySelector('.card-art-wrap, .vthumb') || el;
+      let badge = host.querySelector(':scope > .live-badge');
+      if (on && !badge) {
+        badge = R.el('span', 'live-badge', [R.el('span', 'eq', [R.el('i'), R.el('i'), R.el('i')]), R.el('span', 'live-text')]);
+        host.append(badge);
+      } else if (!on && badge) badge.remove();
+      if (badge) {
+        badge.querySelector('.eq').classList.toggle('paused', !playing);
+        const txt = badge.querySelector('.live-text');
+        const want = playing ? 'Playing' : 'Paused';
+        if (txt.textContent !== want) txt.textContent = want;
+      }
+      const fab = el.querySelector('.play-fab');
+      if (fab) {
+        const want = on && playing ? 'pause' : 'play';
+        if (fab.dataset.icon !== want) { fab.dataset.icon = want; R.clear(fab); fab.append(R.icon(want)); }
+      }
+      const resume = el.querySelector('.resume-btn');
+      const label = on ? (playing ? 'Pause' : 'Play') : 'Resume';
+      if (resume && resume.dataset.label !== label) { resume.dataset.label = label; R.clear(resume); resume.append(R.icon(on && playing ? 'pause' : 'play', 'sm'), label); }
+    });
+    watchView();
+    if (viewObserver) viewObserver.takeRecords(); // our own badge changes are not new content
   }
+  // Pages render cards at different times (async loads, infinite scroll), so re-mark whenever the view changes.
+  let viewObserver = null;
+  function watchView() {
+    const v = document.getElementById('view');
+    if (viewObserver || !v) return;
+    let queued = false;
+    viewObserver = new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; markPlaying(); });
+    });
+    viewObserver.observe(v, { childList: true, subtree: true });
+  }
+  const isCurrent = (t) => { const c = Player.current(); return !!c && c.id === t.id; };
 
   // --- sidebar library -------------------------------------------------------------------------
   let sideKind = 'albums';
@@ -324,13 +373,15 @@ const Library = (() => {
       c.setAttribute('aria-selected', String(on));
     });
     let items = [];
+    const sortHost = document.getElementById('libSort');
+    if (sortHost) { R.clear(sortHost); sortHost.append(sortSelect(sideKind, () => renderSide())); }
     if (sideKind === 'artists') {
-      items = state.artists.map((a) => {
+      items = sortedOf('artists', state.artists).map((a) => {
         const cover = (state.byArtist.get(a.id) || []).find((t) => t.albumId);
         return sideItem('#/artist/' + encodeURIComponent(a.id), a.name, 'Artist', R.artwork(a.name, cover ? coverUrl(cover.albumId) : null, 'round'));
       });
     } else if (sideKind === 'videos') {
-      const vids = videos();
+      const vids = sortedOf('videos', videos());
       items = vids.map((v) => {
         const item = sideItem('#/video/' + encodeURIComponent(v.id), v.title, 'Video · ' + v.artistName, R.trackArt(v));
         item.dataset.trackId = v.id;
@@ -338,7 +389,7 @@ const Library = (() => {
         return item;
       });
     } else {
-      items = recentAlbums().map((a) => {
+      items = sortedOf('albums', state.albums).map((a) => {
         const item = sideItem('#/album/' + encodeURIComponent(a.id), a.title, 'Album · ' + (a.artistName || ''), R.artwork(a.title, coverUrl(a.id)));
         item.dataset.albumId = a.id;
         return item;
@@ -382,7 +433,7 @@ const Library = (() => {
     const picks = recentAlbums().slice(0, 6);
     for (const album of picks) {
       const tracks = state.byAlbum.get(album.id) || [];
-      const tile = R.el('a', 'quick', [R.artwork(album.title, coverUrl(album.id)), R.el('span', 'quick-title ellipsis', album.title), playFab('Play ' + album.title, () => Player.playList(tracks, 0))], { href: '#/album/' + encodeURIComponent(album.id) });
+      const tile = R.el('a', 'quick', [R.artwork(album.title, coverUrl(album.id)), R.el('span', 'quick-title ellipsis', album.title), playFab('Play ' + album.title, () => Player.playList(tracks, 0))], { href: '#/album/' + encodeURIComponent(album.id), 'data-album-id': album.id });
       quick.append(tile);
     }
     if (picks.length) v.append(quick);
@@ -395,12 +446,63 @@ const Library = (() => {
   }
   const grid = (cards) => R.el('div', 'card-grid', cards);
 
+  // --- sorting for album, artist and video lists (pages, library and the desktop sidebar) ----------
+  const byText = (x, y) => (x || '').localeCompare(y || '', undefined, { sensitivity: 'base', numeric: true });
+  const artistAdded = (a) => (state.byArtist.get(a.id) || []).reduce((m, t) => Math.max(m, t.addedAtMs || 0), 0);
+  const GRID_SORTS = {
+    albums: {
+      recent: ['Recently added', (a, b) => (b.addedAtMs || 0) - (a.addedAtMs || 0)],
+      az: ['Title A–Z', (a, b) => byText(a.title, b.title)],
+      artist: ['Artist', (a, b) => byText(a.artistName, b.artistName) || byText(a.title, b.title)],
+      year: ['Year', (a, b) => (b.year || 0) - (a.year || 0) || byText(a.title, b.title)],
+    },
+    artists: {
+      az: ['Name A–Z', (a, b) => byText(a.name, b.name)],
+      recent: ['Recently added', (a, b) => artistAdded(b) - artistAdded(a)],
+      songs: ['Most songs', (a, b) => (state.byArtist.get(b.id) || []).length - (state.byArtist.get(a.id) || []).length || byText(a.name, b.name)],
+    },
+    videos: {
+      recent: ['Recently added', (a, b) => (b.addedAtMs || 0) - (a.addedAtMs || 0)],
+      az: ['Title A–Z', (a, b) => byText(a.title, b.title)],
+      artist: ['Artist', (a, b) => byText(a.artistName, b.artistName) || byText(a.title, b.title)],
+    },
+  };
+  const GRID_SORT_KEY = 'resona.gridSort';
+  const gridSort = (() => {
+    const d = { albums: 'recent', artists: 'az', videos: 'recent' };
+    try { return Object.assign(d, JSON.parse(localStorage.getItem(GRID_SORT_KEY) || '{}')); } catch (e) { return d; }
+  })();
+  function sortedOf(kind, list) {
+    const sorts = GRID_SORTS[kind];
+    const cmp = (sorts[gridSort[kind]] || Object.values(sorts)[0])[1];
+    return list.slice().sort(cmp);
+  }
+  /** A "Sort by" select for [kind]; the choice is remembered and shared by every view of that kind. */
+  function sortSelect(kind, onChange) {
+    const sel = R.el('select', 'sort-select', Object.entries(GRID_SORTS[kind]).map(([k, [label]]) => R.el('option', null, label, { value: k })), { 'aria-label': 'Sort by', title: 'Sort by' });
+    sel.value = GRID_SORTS[kind][gridSort[kind]] ? gridSort[kind] : Object.keys(GRID_SORTS[kind])[0];
+    sel.addEventListener('change', () => {
+      gridSort[kind] = sel.value;
+      try { localStorage.setItem(GRID_SORT_KEY, JSON.stringify(gridSort)); } catch (e) { /* ignore */ }
+      onChange();
+      if (document.getElementById('libList') && sideKind === kind) renderSide();
+    });
+    return R.el('label', 'sort-wrap', [R.el('span', 'sr-only', 'Sort by'), sel]);
+  }
+  function sortedPage(title, kind, items, render) {
+    const v = R.clear(view());
+    const box = R.el('div');
+    const draw = () => { R.clear(box); box.append(render(sortedOf(kind, items))); };
+    v.append(R.el('div', 'page-head-row', [R.el('h1', 'page-title', title), R.el('span', 'spacer'), sortSelect(kind, draw)]), box);
+    draw();
+  }
+
   async function albums() {
     setTint(null);
     const v = R.clear(view());
     await ready(v);
-    v.append(R.el('h1', 'page-title', 'Albums'));
-    v.append(state.albums.length ? grid(state.albums.slice().sort((a, b) => a.title.localeCompare(b.title)).map(albumCard)) : emptyLibrary());
+    if (!state.albums.length) { v.append(R.el('h1', 'page-title', 'Albums'), emptyLibrary()); return; }
+    sortedPage('Albums', 'albums', state.albums, (list) => grid(list.map(albumCard)));
   }
 
   async function album(id) {
@@ -440,8 +542,8 @@ const Library = (() => {
     setTint(null);
     const v = R.clear(view());
     await ready(v);
-    v.append(R.el('h1', 'page-title', 'Artists'));
-    v.append(state.artists.length ? grid(state.artists.map(artistCard)) : emptyLibrary());
+    if (!state.artists.length) { v.append(R.el('h1', 'page-title', 'Artists'), emptyLibrary()); return; }
+    sortedPage('Artists', 'artists', state.artists, (list) => grid(list.map(artistCard)));
   }
 
   async function artist(id) {
@@ -583,19 +685,21 @@ const Library = (() => {
     await ready(v);
     v.append(R.el('h1', 'page-title', 'Your library'));
     const chips = R.el('div', 'chips');
+    const sortHost = R.el('div', 'lib-sort');
     const box = R.el('div');
     const show = (kind) => {
+      if (kind === 'songs') { location.hash = '#/songs'; return; }
       chips.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.dataset.kind === kind));
+      R.clear(sortHost); sortHost.append(sortSelect(kind, () => show(kind)));
       R.clear(box);
-      if (kind === 'artists') box.append(grid(state.artists.map(artistCard)));
-      else if (kind === 'songs') { location.hash = '#/songs'; return; }
-      else if (kind === 'videos') { const vids = videos(); box.append(R.el('div', 'vgrid', vids.map((t) => trackCard(t, vids)))); }
-      else box.append(grid(recentAlbums().map(albumCard)));
+      if (kind === 'artists') box.append(grid(sortedOf('artists', state.artists).map(artistCard)));
+      else if (kind === 'videos') { const vids = sortedOf('videos', videos()); box.append(R.el('div', 'vgrid', vids.map((t) => trackCard(t, vids)))); }
+      else box.append(grid(sortedOf('albums', state.albums).map(albumCard)));
     };
     for (const [kind, label] of [['albums', 'Albums'], ['artists', 'Artists'], ['songs', 'Songs'], ['videos', 'Videos']]) {
       chips.append(R.el('button', 'chip', label, { type: 'button', 'data-kind': kind, onclick: () => show(kind) }));
     }
-    v.append(chips, box);
+    v.append(R.el('div', 'lib-toolbar', [chips, R.el('span', 'spacer'), sortHost]), box);
     show('albums');
   }
 
@@ -622,10 +726,10 @@ const Library = (() => {
       v.append(R.el('div', 'empty', [R.icon('search', 'lg'), R.el('h3', null, 'No results for “' + qText + '”'), R.el('p', null, 'Check the spelling, or try fewer words.')]));
       return;
     }
-    const top = artistsHit[0] ? { kind: 'Artist', title: artistsHit[0].name, href: '#/artist/' + encodeURIComponent(artistsHit[0].id), art: R.artwork(artistsHit[0].name, null, 'round'), tracks: state.byArtist.get(artistsHit[0].id) || [] }
-      : albumsHit[0] ? { kind: 'Album · ' + (albumsHit[0].artistName || ''), title: albumsHit[0].title, href: '#/album/' + encodeURIComponent(albumsHit[0].id), art: R.artwork(albumsHit[0].title, coverUrl(albumsHit[0].id)), tracks: state.byAlbum.get(albumsHit[0].id) || [] }
-        : { kind: 'Song · ' + tracks[0].artistName, title: tracks[0].title, href: '#/now-playing', art: R.trackArt(tracks[0]), tracks: [tracks[0]] };
-    const topCard = R.el('a', 'top-result', [top.art, R.el('div', 'top-result-title ellipsis', top.title), R.el('span', 'badge', top.kind), playFab('Play ' + top.title, () => Player.playList(top.tracks, 0))], { href: top.href });
+    const top = artistsHit[0] ? { live: { 'data-artist-id': artistsHit[0].id }, kind: 'Artist', title: artistsHit[0].name, href: '#/artist/' + encodeURIComponent(artistsHit[0].id), art: R.artwork(artistsHit[0].name, null, 'round'), tracks: state.byArtist.get(artistsHit[0].id) || [] }
+      : albumsHit[0] ? { live: { 'data-album-id': albumsHit[0].id }, kind: 'Album · ' + (albumsHit[0].artistName || ''), title: albumsHit[0].title, href: '#/album/' + encodeURIComponent(albumsHit[0].id), art: R.artwork(albumsHit[0].title, coverUrl(albumsHit[0].id)), tracks: state.byAlbum.get(albumsHit[0].id) || [] }
+        : { live: { 'data-track-id': tracks[0].id }, kind: 'Song · ' + tracks[0].artistName, title: tracks[0].title, href: '#/now-playing', art: R.trackArt(tracks[0]), tracks: [tracks[0]] };
+    const topCard = R.el('a', 'top-result', [top.art, R.el('div', 'top-result-title ellipsis', top.title), R.el('span', 'badge', top.kind), playFab('Play ' + top.title, () => Player.playList(top.tracks, 0))], { href: top.href, title: top.title, ...top.live });
     v.append(R.el('div', 'search-top', [
       section('Top result', null, topCard),
       tracks.length ? section('Songs', null, trackTable(tracks.slice(0, 5), { album: false })) : R.el('div'),

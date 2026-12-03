@@ -171,10 +171,14 @@
 
 /* Search */
 .search-top { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr); gap: 24px; }
+.search-top > * { min-width: 0; }
 .top-result { background: var(--raised); border-radius: var(--radius-hero); padding: 20px; display: flex; flex-direction: column; gap: 16px; color: var(--text); text-decoration: none; position: relative; transition: background .2s; }
 .top-result:hover { background: var(--raised-2); text-decoration: none; }
 .top-result .art { width: 96px; height: 96px; font-size: 40px; box-shadow: var(--shadow); }
-.top-result-title { font-size: 30px; font-weight: 800; letter-spacing: -0.5px; }
+.top-result-title { font-size: 30px; font-weight: 800; letter-spacing: -0.5px; min-width: 0; max-width: calc(100% - 76px); }
+.top-result .badge { display: block; align-self: flex-start; max-width: calc(100% - 76px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top-result { min-width: 0; overflow: hidden; padding-bottom: 24px; }
+@media (max-width: 720px) { .top-result-title { font-size: 24px; } }
 .top-result .play-fab { position: absolute; right: 20px; bottom: 20px; }
 .browse-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }
 .browse-tile {
@@ -295,3 +299,27 @@
 .np-music-line { min-height: 2.4em; margin: 0; font-size: 22px; font-weight: 800; max-width: 640px; }
 .np-music-line.in { animation: rise .35s both; }
 .np-music-note { font-size: 13px; margin: 0; }
+
+/* Live "now playing" state on cards, tiles and the top search result. */
+.live-badge {
+  position: absolute; left: 8px; top: 8px; z-index: 2; pointer-events: none;
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px;
+  background: rgb(0 0 0 / .7); color: #fff; font-size: 11px; font-weight: 700; letter-spacing: .02em;
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: rise .25s both;
+}
+.live-badge .eq { height: 10px; }
+.quick > .live-badge { left: 4px; top: auto; bottom: 4px; padding: 4px 6px; }
+.quick > .live-badge .live-text { display: none; }
+.top-result > .live-badge { left: auto; right: 20px; top: 20px; }
+.is-live .card-title, .is-live .quick-title, .is-live .vcard-title, .is-live .top-result-title, .is-live .vcontinue-title { color: var(--accent); }
+.card.is-live .play-fab, .quick.is-live .play-fab { opacity: 1; transform: none; }
+.vcard.is-live .vthumb { box-shadow: 0 0 0 2px var(--accent); }
+
+/* Sort controls on album / artist / library pages and in the desktop sidebar. */
+.page-head-row .spacer, .lib-toolbar .spacer { flex: 1; }
+.lib-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.lib-toolbar .chips { margin: 0; }
+.side-sort { display: flex; justify-content: flex-end; padding: 0 8px 4px; }
+.side-sort:empty { display: none; }
+.side-sort .sort-wrap select { height: 30px; min-width: 0; font-size: 13px; padding: 0 28px 0 10px; background-color: transparent; border-color: transparent; color: var(--muted); }
+.side-sort .sort-wrap select:hover, .side-sort .sort-wrap select:focus { color: var(--text); border-color: var(--line, var(--raised-2)); }

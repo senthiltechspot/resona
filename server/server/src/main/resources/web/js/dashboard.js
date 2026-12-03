@@ -408,7 +408,7 @@
     drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); send(Array.from(e.dataTransfer.files || [])); });
 
     let format = 'audio';
-    const seg = R.el('div', 'seg', [['audio', 'Audio (MP3)'], ['video', 'Video (MP4)'], ['both', 'Both']].map(([id, label]) => R.el('button', id === format ? 'active' : '', label, { type: 'button', onclick: (e) => { format = id; seg.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === e.currentTarget)); } })));
+    const seg = R.el('div', 'seg', [['audio', 'Music only (MP3)'], ['video', 'Video + music (one MP4)']].map(([id, label]) => R.el('button', id === format ? 'active' : '', label, { type: 'button', onclick: (e) => { format = id; seg.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === e.currentTarget)); } })));
     const url = R.el('input', null, null, { type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', placeholder: 'YouTube, Dailymotion, SoundCloud, a file link or magnet:…', 'aria-label': 'Link', required: true });
     const jobsBox = R.el('div', 'uploads import-jobs');
     const go = R.el('button', 'btn primary', 'Import', { type: 'submit' });

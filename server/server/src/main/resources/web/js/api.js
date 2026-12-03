@@ -373,16 +373,21 @@ const RESONA = (() => {
       const tinyUrl = /[?&]size=\d+/.test(url) ? url.replace(/([?&]size=)\d+/, '$1' + 24) : null;
       let blur = null;
       if (tinyUrl) {
-        blur = el('img', 'art-blur', null, { alt: '', loading, decoding: 'async', 'aria-hidden': 'true' });
+        // Placed inline too, so a stylesheet from an older cached version can never stack it above the cover.
+        blur = el('img', 'art-blur', null, { alt: '', loading, decoding: 'async', 'aria-hidden': 'true', style: { position: 'absolute', inset: '0', zIndex: '0' } });
         blur.addEventListener('load', () => { if (!img.classList.contains('loaded')) { blur.classList.add('loaded'); box.classList.add('blurred'); } }, { once: true });
         blur.addEventListener('error', () => blur.remove(), { once: true });
         blur.src = tinyUrl;
         box.append(blur);
       }
+      // Reveal the cover only once it is fully decoded, so it never paints in strips on a slow link.
       img.addEventListener('load', () => {
-        img.classList.add('loaded');
-        box.classList.remove('loading', 'blurred');
-        if (blur) setTimeout(() => blur.remove(), 400);
+        const show = () => {
+          img.classList.add('loaded');
+          box.classList.remove('loading', 'blurred');
+          if (blur) setTimeout(() => blur.remove(), 400);
+        };
+        if (img.decode) img.decode().then(show, show); else show();
       }, { once: true });
       const track = opts && opts.track;
       img.addEventListener('error', () => {

@@ -243,7 +243,9 @@ internal class LinkImports(private val api: ServerApi, private val tools: ToolMa
     // --- yt-dlp sites ---------------------------------------------------------------------------------
 
     private fun downloadWithYtDlp(job: Job, raw: String): List<File> {
-        val kinds = when (job.format) { "video" -> listOf("video"); "both" -> listOf("audio", "video"); else -> listOf("audio") }
+        // "both" (older clients) means one MP4: it plays as a video, as music (audio only) and with lyrics,
+        // so a second MP3 copy of the same thing would only clutter the library.
+        val kinds = when (job.format) { "video", "both" -> listOf("video"); else -> listOf("audio") }
         val outDir = File(api.uploadsDir, "youtube").apply { mkdirs() }
         val isYouTube = URI(raw).host.orEmpty().lowercase().let { it.endsWith("youtube.com") || it.endsWith("youtu.be") }
         // The YouTube id in the name lets the server find the video's own thumbnail later.

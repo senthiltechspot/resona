@@ -73,7 +73,7 @@ app-side.
 - Admin: `GET /api/users`, `POST /api/users`, `DELETE /api/users/{id}`,
   `POST /api/users/{id}/password`, `POST /api/admin/rescan`
 - Uploads/imports: `POST /api/tracks/upload?file=<name>` (raw body),
-  `POST /api/tracks/import?url=<url>&format=audio|video|both` (`yt-dlp`; MP3 and/or MP4)
+  `POST /api/tracks/import?url=<url>&format=audio|video` (`yt-dlp`; MP3, or one MP4 that also plays as music; legacy `both` = `video`)
 - Auth: `Authorization: Bearer <token>`; media endpoints also accept a media-only token `?mt=<token>` (from `GET /api/auth/media-token`, SEC-25) so
   `<audio>`, `<video>` and `<img>` can fetch them.
 
@@ -159,6 +159,6 @@ Production packaging and the browser clients are part of the deliverable, not an
 - **Uploads** (`POST /api/tracks/upload?file=<name>`, raw body) and **YouTube imports**
   (`POST /api/tracks/import?url=<url>&format=audio|video|both`, via `yt-dlp`) scan the new file(s),
   upsert them, then enrich metadata/lyrics in the background (`ServerApi.enrich`). Audio imports
-  extract MP3 (default); video imports merge MP4; `both` adds both; all embed thumbnail + metadata.
+  extract MP3 (default); video imports merge one MP4 (legacy `both` maps to it); all embed thumbnail + metadata.
 - **Startup** scans all roots (configured roots + `<data>/uploads`) and starts enrichment in the
   background so the HTTP server is reachable immediately.

@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # docker/build-push-action would otherwise upload build records as run artifacts.
+  DOCKER_BUILD_RECORD_UPLOAD: false
+
 jobs:
   version:
     runs-on: ubuntu-latest
@@ -178,17 +182,25 @@ jobs:
         shell: bash
         run: scripts/smoke-test-server.sh "/c/Program Files/resona-server/resona-server.exe"
 
+  # Each architecture builds on its own native runner (ubuntu-24.04-arm is free for public repos),
+  # so nothing runs under QEMU emulation; the images are pushed by digest, then joined into
+  # multi-arch tags by docker-manifest.
   docker:
     needs: version
     if: github.ref_type == 'tag'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { platform: linux/amd64, arch: amd64, runner: ubuntu-latest }
+          - { platform: linux/arm64, arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -197,29 +209,66 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: img
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-      # The default image bundles ffmpeg, aria2 and yt-dlp; "-link-import" stays as an alias of it
-      # for older compose files.
-      - name: Server image with media tools (amd64 + arm64)
+      # The default image bundles ffmpeg, aria2 and yt-dlp.
+      - name: Server image with media tools (${{ matrix.arch }})
+        id: full
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ${{ steps.img.outputs.name }}:${{ needs.version.outputs.version }}
-            ${{ steps.img.outputs.name }}:${{ needs.version.outputs.version }}-link-import
-            ${{ steps.img.outputs.name }}:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-      - name: Slim image (no ffmpeg / yt-dlp / aria2)
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ steps.img.outputs.name }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=docker-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=docker-${{ matrix.arch }}
+      - name: Slim image, no ffmpeg / yt-dlp / aria2 (${{ matrix.arch }})
+        id: slim
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
+          platforms: ${{ matrix.platform }}
           build-args: WITH_TOOLS=false
-          tags: ${{ steps.img.outputs.name }}:${{ needs.version.outputs.version }}-slim
-          cache-from: type=gha
+          outputs: type=image,name=${{ steps.img.outputs.name }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=docker-${{ matrix.arch }}
+      - name: Record the digests
+        env:
+          FULL: ${{ steps.full.outputs.digest }}
+          SLIM: ${{ steps.slim.outputs.digest }}
+        run: |
+          mkdir -p docker-digests/full docker-digests/slim
+          touch "docker-digests/full/${FULL#sha256:}" "docker-digests/slim/${SLIM#sha256:}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docker-digests-${{ matrix.arch }}
+          path: docker-digests/
+          retention-days: 1
+
+  docker-manifest:
+    needs: [version, docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: docker-digests-*, path: docker-digests, merge-multiple: true }
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # ":<version>-link-import" stays as an alias of the default image for older compose files.
+      - name: Multi-arch tags
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          img="ghcr.io/${GITHUB_REPOSITORY,,}"
+          full=(); slim=()
+          for d in docker-digests/full/*; do full+=("$img@sha256:$(basename "$d")"); done
+          for d in docker-digests/slim/*; do slim+=("$img@sha256:$(basename "$d")"); done
+          test "${#full[@]}" = 2 && test "${#slim[@]}" = 2
+          docker buildx imagetools create -t "$img:$VERSION" -t "$img:$VERSION-link-import" -t "$img:latest" "${full[@]}"
+          docker buildx imagetools create -t "$img:$VERSION-slim" "${slim[@]}"
+          docker buildx imagetools inspect "$img:$VERSION"
 
   publish:
     needs: [version, android, server-dist, installers, smoke-test]
@@ -229,8 +278,13 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      # Only the release files (other jobs also upload Docker build records and digest lists).
       - uses: actions/download-artifact@v4
-        with: { path: dist, merge-multiple: true }
+        with: { pattern: installer-*, path: dist, merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        with: { name: server-dist, path: dist }
+      - uses: actions/download-artifact@v4
+        with: { name: android, path: dist }
       - name: Checksums
         run: cd dist && rm -f .keep && sha256sum * > SHA256SUMS
       - name: Release notes from CHANGELOG.md

@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
 
 # --- build stage --------------------------------------------------------------------------------
-FROM eclipse-temurin:17-jdk AS build
+# The jar is the same on every architecture: build it on the builder's own platform (no emulation
+# when cross-building, e.g. an arm64 image on an Intel machine).
+FROM --platform=$BUILDPLATFORM eclipse-temurin:17-jdk AS build
 WORKDIR /src
 COPY . .
 # Skip the Android modules: the server only needs the JVM projects (no Android SDK required).

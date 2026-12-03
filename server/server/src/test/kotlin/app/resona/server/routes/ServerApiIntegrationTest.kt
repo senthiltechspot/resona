@@ -332,6 +332,18 @@ class ServerApiIntegrationTest {
     }
 
     @Test
+    fun `web pages load versioned assets that are cached for good, others revalidate`() {
+        val page = call("GET", "/dashboard", null).second
+        val url = Regex("""/web/js/dashboard\.js\?v=[a-z0-9]+""").find(page)?.value
+        assertTrue(url != null, "dashboard.js should carry a version stamp")
+        fun cacheControl(path: String) = client.newCall(Request.Builder().url("$baseUrl$path").build()).execute().use { it.header("Cache-Control") }
+        assertEquals("public, max-age=31536000, immutable", cacheControl(url))
+        assertEquals("no-cache", cacheControl("/web/js/dashboard.js"))
+        assertEquals("no-cache", cacheControl("/web/js/dashboard.js?v=old"))
+        assertTrue(Regex("""/web/js/sync\.js\?v=""").containsMatchIn(call("GET", "/", null).second))
+    }
+
+    @Test
     fun `plays are recorded per device and playback syncs between a user's devices`() {
         store.createUser(ServerUser("u-1", "listener", ServerUser.ROLE_USER, 2L), BCrypt.hashpw("listenpass", BCrypt.gensalt()))
         store.createUser(ServerUser("u-2", "other", ServerUser.ROLE_USER, 3L), BCrypt.hashpw("otherpass", BCrypt.gensalt()))

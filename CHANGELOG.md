@@ -7,6 +7,9 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 
 ### Fixed
 - The Linux `.deb` failed to install on servers without a desktop (it tried to add a menu entry).
+- After an upgrade, browsers could keep running the old player and dashboard scripts for hours
+  behind proxies that rewrite cache headers (e.g. Cloudflare). Script and style URLs now carry a
+  version stamp, so each upgrade loads fresh files.
 
 ## [0.2.3]
 

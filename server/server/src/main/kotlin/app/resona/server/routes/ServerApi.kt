@@ -657,6 +657,15 @@ class ServerApi(
         )
         if (safe.endsWith(".html")) {
             response.headers.append(HttpHeaders.CacheControl, "no-store")
+            respondBytes(versionAssetUrls(bytes), contentTypeFor(safe))
+            return
+        }
+        val stamp = request.queryParameters["v"]
+        if (stamp != null && stamp == assetVersion(safe)) {
+            // A versioned URL (see versionAssetUrls) never changes content: cache it for good. Proxies
+            // that rewrite Cache-Control (e.g. Cloudflare's browser TTL) can't serve stale files,
+            // because an upgrade changes the URL.
+            response.headers.append(HttpHeaders.CacheControl, "public, max-age=31536000, immutable")
         } else {
             // Revalidate every time so an upgraded server never runs with stale scripts; unchanged
             // files answer 304 without a body.
@@ -667,6 +676,22 @@ class ServerApi(
         }
         respondBytes(bytes, contentTypeFor(safe))
     }
+
+    private val assetVersions = ConcurrentHashMap<String, String>()
+
+    /** A short hash of a bundled web asset's bytes, or null when there is no such asset. */
+    private fun assetVersion(name: String): String? = assetVersions[name] ?: run {
+        val bytes = javaClass.classLoader.getResourceAsStream("web/${name.replace("..", "").trimStart('/')}")?.use { it.readBytes() }
+            ?: return null
+        java.util.zip.CRC32().apply { update(bytes) }.value.toString(36).also { assetVersions[name] = it }
+    }
+
+    /** Adds `?v=<hash>` to the page's `/web/...` script and stylesheet URLs, so each upgrade loads fresh files. */
+    private fun versionAssetUrls(html: ByteArray): ByteArray =
+        ASSET_REF.replace(html.decodeToString()) { m ->
+            val v = assetVersion(m.groupValues[2]) ?: return@replace m.value
+            "${m.groupValues[1]}=\"/web/${m.groupValues[2]}?v=$v\""
+        }.encodeToByteArray()
 
     private fun contentTypeFor(name: String): ContentType = when {
         name.endsWith(".html") -> ContentType.Text.Html
@@ -814,6 +839,7 @@ class ServerApi(
 
     internal companion object {
         /** Server version shown on the dashboard (jar manifest, else `dev`). */
+        private val ASSET_REF = Regex("""(src|href)="/web/([A-Za-z0-9_./-]+\.(?:js|css))"""")
         val VERSION: String = ServerApi::class.java.`package`?.implementationVersion ?: "dev"
         const val MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024
         const val MIN_PASSWORD_LENGTH = 8

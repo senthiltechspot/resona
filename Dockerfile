@@ -20,11 +20,11 @@ RUN set -eux; \
     if [ "$WITH_LINK_IMPORT" = "true" ]; then \
       apt-get install -y --no-install-recommends ffmpeg python3; \
       curl -fsSL -o /tmp/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp; \
-      curl -fsSL -o /tmp/SHA256SUMS https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA256SUMS; \
-      expected="$(awk '$2 == "yt-dlp" {print $1; exit}' /tmp/SHA256SUMS)"; \
+      curl -fsSL -o /tmp/SHA2-256SUMS https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS; \
+      expected="$(awk '$2 == "yt-dlp" {print $1; exit}' /tmp/SHA2-256SUMS)"; \
       echo "$expected  /tmp/yt-dlp" | sha256sum -c -; \
       install -m 0755 /tmp/yt-dlp /usr/local/bin/yt-dlp; \
-      rm -f /tmp/yt-dlp /tmp/SHA256SUMS; \
+      rm -f /tmp/yt-dlp /tmp/SHA2-256SUMS; \
     fi; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd --system --gid 10001 resona; \

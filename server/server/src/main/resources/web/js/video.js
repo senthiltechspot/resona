@@ -96,8 +96,8 @@ const VideoView = (() => {
     const info = R.el('div', 'vinfo', [
       R.el('div', 'ellipsis', [R.el('h1', 'vh1', track.title), R.el('div', 'muted', [track.artistName, R.formatOf(track), R.fmtTime(track.durationMs), track.addedAtMs ? 'Added ' + R.fmtDate(track.addedAtMs) : null].filter(Boolean).join(' · '))]),
       R.el('div', 'btn-row', [
-        R.el('a', 'btn', [R.icon('lyrics', 'sm'), 'Lyrics'], { href: '#/now-playing/lyrics' }),
-        R.el('a', 'btn ghost', [R.icon('edit', 'sm'), 'Edit lyrics'], { href: '#/lyrics/' + encodeURIComponent(track.id) }),
+        Library.modeSwitch('video'),
+        R.el('a', 'btn ghost small', [R.icon('edit', 'sm'), 'Edit lyrics'], { href: '#/lyrics/' + encodeURIComponent(track.id) }),
       ]),
     ]);
     const keys = R.el('div', 'vkeys', [['K / Space', 'play'], ['J / L', '10 s back / forward'], ['← →', '5 s'], ['↑ ↓', 'volume'], ['F', 'full screen'], ['T', 'theatre'], ['M', 'mute'], ['C', 'subtitles'], ['I', 'picture in picture'], ['N', 'next'], ['0–9', 'jump to 0–90%']]
@@ -115,7 +115,8 @@ const VideoView = (() => {
     applyTheatre(p.theatre);
     Player.setAutoAdvance(() => prefs().autoplay);
     video.playbackRate = p.rate || 1;
-    if (resume && video.currentTime < 1) {
+    // After switching from the song, the position carries over instead of the video's own resume point.
+    if (resume && video.currentTime < 1 && !Player.justSwitched()) {
       const seekWhenReady = () => { if (video.currentTime < 1) video.currentTime = resume.ms / 1000; };
       if (video.readyState >= 1) seekWhenReady(); else video.addEventListener('loadedmetadata', seekWhenReady, { once: true });
       R.toast('Resuming at ' + R.fmtTime(resume.ms));
@@ -340,7 +341,7 @@ const VideoView = (() => {
 
   // --- thumbnails & Videos page --------------------------------------------------------------
   function thumb(t, size) {
-    const box = R.el('div', 'vthumb' + (size ? ' ' + size : ''), [R.artwork(t.title, R.artUrl(t))]);
+    const box = R.el('div', 'vthumb' + (size ? ' ' + size : ''), [R.trackArt(t)]);
     box.append(R.el('span', 'vdur', R.fmtTime(t.durationMs)));
     if (t.subtitles) box.append(R.el('span', 'vcc', 'CC', { title: 'Has subtitles' }));
     const pct = progressOf(t);
@@ -353,7 +354,7 @@ const VideoView = (() => {
   async function page() {
     Library.setTint('var(--hero)');
     const v = R.clear(document.getElementById('view'));
-    await Library.load();
+    await Library.ready(v);
     const all = Library.state.tracks.filter(R.isVideo);
     const head = R.el('div', 'page-head-row', [R.el('h1', 'page-title', ['Videos ', R.el('span', 'muted', String(all.length), { style: { fontWeight: '400' } })])]);
     v.append(head);

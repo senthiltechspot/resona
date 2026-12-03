@@ -1,4 +1,4 @@
-/* Admin dashboard: overview, library health, uploads & imports, users, sessions, activity, settings, account. */
+/* Admin dashboard: overview, library health, uploads & imports, analytics, users, sessions, activity, settings, account. */
 (() => {
   const R = RESONA;
   const $ = (id) => document.getElementById(id);
@@ -10,6 +10,7 @@
     { id: 'overview', label: 'Overview', icon: 'gauge', admin: true },
     { id: 'library', label: 'Library', icon: 'music', admin: true },
     { id: 'uploads', label: 'Uploads & imports', icon: 'upload', admin: true },
+    { id: 'analytics', label: 'Analytics', icon: 'chart', admin: true },
     { id: 'users', label: 'Users', icon: 'users', admin: true },
     { id: 'sessions', label: 'Sessions & devices', icon: 'devices', admin: true },
     { id: 'activity', label: 'Activity', icon: 'activity', admin: true },
@@ -25,6 +26,13 @@
     return R.el('div', 'page-head', [
       R.el('div', null, [R.el('h1', null, title), sub ? R.el('div', 'page-sub', sub) : null]),
       actions && actions.length ? R.el('div', 'actions', actions) : null,
+    ]);
+  }
+  /** Placeholder stat tiles and cards while a section loads. */
+  function skeletonDash() {
+    return R.el('div', 'skeleton-dash', [
+      R.el('div', 'stats', Array.from({ length: 6 }, () => R.el('div', 'stat', [R.el('div', 'skeleton line short'), R.el('div', 'skeleton big'), R.el('div', 'skeleton line')]))),
+      R.el('div', 'cards', Array.from({ length: 2 }, () => R.el('div', 'dcard', [R.el('div', 'skeleton line short'), R.el('div', 'skeleton block')]))),
     ]);
   }
   const card = (title, link, children) => R.el('section', 'dcard', [R.el('div', 'dcard-head', [R.el('h2', null, title), link]), children]);
@@ -74,7 +82,9 @@
     m.append(head);
     const body = R.el('div', null, null, { style: { display: 'flex', flexDirection: 'column', gap: '20px' } });
     m.append(body);
+    const sk = skeletonDash(); body.append(sk);
     const [ov, jobs, act] = await Promise.all([R.get('/api/admin/overview'), R.get('/api/admin/jobs'), R.get('/api/admin/activity?limit=6')]);
+    sk.remove();
     if (!ov.ok) { failed(body, ov); return; }
     const o = ov.data; const lib = o.library; const srv = o.server;
     sub.textContent = 'Version ' + srv.version + ' · running since ' + R.fmtDateTime(srv.startedAtMs);
@@ -157,6 +167,7 @@
     const PAGE = 100;
 
     async function draw() {
+      if (!tableBox.firstChild) tableBox.append(R.skeletonRows(10));
       const res = await R.get('/api/admin/library?filter=' + libState.filter + '&q=' + encodeURIComponent(libState.q) + '&offset=' + libState.offset + '&limit=' + PAGE);
       if (!res.ok) { failed(tableBox, res); return; }
       const d = res.data;
@@ -180,7 +191,7 @@
       all.checked = d.items.every((t) => libState.selected.has(t.id));
       all.addEventListener('change', () => { d.items.forEach((t) => (all.checked ? libState.selected.add(t.id) : libState.selected.delete(t.id))); draw(); });
       const table = R.el('table', 'list', [
-        R.el('thead', null, R.el('tr', null, [R.el('th', null, all), R.el('th', null, 'Song'), R.el('th', null, 'Album'), R.el('th', null, 'Format'), R.el('th', null, 'Lyrics'), R.el('th', null, 'Artwork'), R.el('th', null, 'Added'), R.el('th')])),
+        R.el('thead', null, R.el('tr', null, [R.el('th', null, all), R.el('th', null, 'Song'), R.el('th', null, 'Album'), R.el('th', null, 'Format'), R.el('th', null, 'Lyrics'), R.el('th', null, 'Artwork'), R.el('th', null, 'Added'), R.el('th', 'actions-td', R.el('span', 'sr-only', 'Actions'))])),
       ]);
       const tbody = R.el('tbody');
       for (const t of d.items) {
@@ -190,13 +201,17 @@
         const ly = t.lyrics;
         tbody.append(R.el('tr', null, [
           R.el('td', null, cb),
-          R.el('td', null, R.el('div', 'song-cell', [R.artwork(t.title, t.hasArtwork ? R.artUrl(t) : null), R.el('div', 'ellipsis', [R.el('div', 'song-title ellipsis', t.title), R.el('div', 'song-sub ellipsis', t.artistName)])])),
+          R.el('td', 'song-td', R.el('div', 'song-cell', [R.trackArt(t), R.el('div', 'ellipsis', [R.el('div', 'song-title ellipsis', t.title, { title: t.title }), R.el('div', 'song-sub ellipsis', t.artistName)])])),
           R.el('td', 'muted ellipsis', t.albumTitle || '—', { style: { maxWidth: '220px' } }),
           R.el('td', null, R.el('span', 'badge', R.formatOf(t))),
           R.el('td', null, R.el('span', 'status ' + (ly === 'none' ? 'bad' : ly), ly === 'synced' ? 'Synced' : ly === 'plain' ? 'Plain' : 'Missing')),
           R.el('td', null, t.hasArtwork ? R.el('span', 'muted', 'Yes') : R.el('span', 'status bad', 'Missing')),
           R.el('td', 'muted', R.fmtDate(t.addedAtMs)),
-          R.el('td', null, R.el('a', 'btn tiny ghost', 'Edit lyrics', { href: '/#/lyrics/' + encodeURIComponent(t.id) })),
+          R.el('td', 'actions-td', R.el('div', 'row-actions', [
+            R.el('button', 'btn tiny ghost', [R.icon('edit', 'sm'), R.el('span', 'lbl', 'Details')], { type: 'button', title: 'Edit title, artist, album and year', 'aria-label': 'Edit details of ' + t.title, onclick: () => editDetails(t, draw) }),
+            R.el('button', 'btn tiny ghost', [R.icon('music', 'sm'), R.el('span', 'lbl', 'Artwork')], { type: 'button', title: 'Search or upload artwork', 'aria-label': 'Change artwork of ' + t.title, onclick: () => artworkPicker(t, draw) }),
+            R.el('a', 'btn tiny ghost', [R.icon('lyrics', 'sm'), R.el('span', 'lbl', 'Lyrics')], { 'aria-label': 'Edit lyrics of ' + t.title, href: '/#/lyrics/' + encodeURIComponent(t.id), title: 'Edit lyrics' }),
+          ])),
         ]));
       }
       table.append(tbody);
@@ -225,6 +240,142 @@
     }
     search.addEventListener('input', R.debounce(() => { libState.q = search.value.trim(); libState.offset = 0; draw(); }, 250));
     draw();
+  }
+
+  // --- track details & artwork dialogs --------------------------------------------------------
+  function openModal(title, wide) {
+    const d = R.el('dialog', 'modal' + (wide ? ' wide' : ''));
+    const body = R.el('div', 'modal-body');
+    const close = R.iconButton('close', 'Close', () => d.close(), 'modal-close');
+    body.append(R.el('div', 'modal-head', [R.el('h2', null, title), close]));
+    d.append(body);
+    d.addEventListener('close', () => setTimeout(() => d.remove(), 0));
+    document.body.append(d);
+    d.showModal();
+    return { d, body };
+  }
+
+  /** Edit what the library shows for a song. The media file is never changed. */
+  async function editDetails(t, onSaved) {
+    const { d, body } = openModal('Edit details');
+    const loading = R.el('div', 'skeleton-stack', [R.el('div', 'skeleton line'), R.el('div', 'skeleton line'), R.el('div', 'skeleton line short')]);
+    body.append(loading);
+    const res = await R.get('/api/tracks/details?trackId=' + encodeURIComponent(t.id));
+    loading.remove();
+    if (!res.ok) { body.append(R.el('p', 'error', R.errorOf(res, 'Couldn’t load this song'))); return; }
+    const cur = res.data;
+    const field = (label, value, attrs) => { const i = R.el('input', null, null, Object.assign({ value: value == null ? '' : String(value) }, attrs || {})); return [R.el('label', 'field', [label, i]), i]; };
+    const [fTitle, iTitle] = field('Title', cur.title, { required: true, maxlength: '300' });
+    const [fArtist, iArtist] = field('Artist', cur.artistName === 'Unknown artist' ? '' : cur.artistName, { placeholder: 'Unknown artist', maxlength: '300' });
+    const [fAlbum, iAlbum] = field('Album', cur.albumTitle, { placeholder: 'No album', maxlength: '300' });
+    const [fYear, iYear] = field('Year', cur.year, { inputmode: 'numeric', placeholder: 'e.g. 2024', maxlength: '4', pattern: '[0-9]{4}' });
+    const err = R.el('p', 'error', null, { role: 'alert' });
+    const form = R.el('form', 'edit-form', [
+      R.el('p', 'muted', ['Changes how this ' + (R.isVideo(cur) ? 'video' : 'song') + ' appears everywhere. The file itself isn’t changed, and your edits are kept when the library is rescanned.']),
+      fTitle, R.el('div', 'two-col', [fArtist, fAlbum]), R.el('div', 'two-col', [fYear, R.el('div', 'field file-path', ['File', R.el('span', 'ellipsis', cur.path.split(/[\\/]/).pop(), { title: cur.path })])]),
+      err,
+    ]);
+    const reset = cur.edited ? R.el('button', 'btn ghost', 'Restore file’s details', { type: 'button' }) : null;
+    const save = R.el('button', 'btn primary', 'Save', { type: 'submit' });
+    form.append(R.el('div', 'modal-actions', [reset, R.el('span', 'spacer'), R.el('button', 'btn ghost', 'Cancel', { type: 'button', onclick: () => d.close() }), save]));
+    body.append(form);
+    iTitle.focus(); iTitle.select();
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      err.textContent = '';
+      if (!iTitle.value.trim()) { err.textContent = 'A title is required.'; iTitle.focus(); return; }
+      save.disabled = true; save.textContent = 'Saving…';
+      const r = await R.put('/api/tracks/details?trackId=' + encodeURIComponent(t.id), { title: iTitle.value, artistName: iArtist.value, albumTitle: iAlbum.value, year: iYear.value.trim() || null });
+      save.disabled = false; save.textContent = 'Save';
+      if (!r.ok) { err.textContent = R.errorOf(r, 'Couldn’t save'); return; }
+      d.close(); R.toast('Saved “' + r.data.title + '”'); onSaved && onSaved();
+    });
+    if (reset) reset.addEventListener('click', async () => {
+      reset.disabled = true;
+      const r = await R.del('/api/tracks/details?trackId=' + encodeURIComponent(t.id));
+      if (!r.ok) { reset.disabled = false; err.textContent = R.errorOf(r, 'Couldn’t restore'); return; }
+      d.close(); R.toast('Restored the file’s details'); onSaved && onSaved();
+    });
+  }
+
+  /** Search album covers and YouTube, upload an image, or capture a video frame. */
+  async function artworkPicker(t, onSaved) {
+    const { d, body } = openModal('Artwork', true);
+    const isVid = R.isVideo(t);
+    const preview = R.el('div', 'art-current', [R.artwork(t.title, t.hasArtwork ? R.artUrl(t) + '&v=' + Date.now() : null, null, { eager: true })]);
+    const iTitle = R.el('input', null, null, { value: t.title, 'aria-label': 'Title' });
+    const iArtist = R.el('input', null, null, { value: t.artistName === 'Unknown artist' ? '' : t.artistName, placeholder: 'Artist', 'aria-label': 'Artist' });
+    const searchBtn = R.el('button', 'btn light', [R.icon('search', 'sm'), 'Search'], { type: 'submit' });
+    const file = R.el('input', null, null, { type: 'file', accept: 'image/jpeg,image/png', hidden: true });
+    const uploadBtn = R.el('button', 'btn ghost small', [R.icon('upload', 'sm'), 'Upload image'], { type: 'button', onclick: () => file.click() });
+    const frameBtn = isVid ? R.el('button', 'btn ghost small', [R.icon('video', 'sm'), 'Use a video frame'], { type: 'button' }) : null;
+    const removeBtn = t.hasArtwork ? R.el('button', 'btn ghost small', [R.icon('trash', 'sm'), 'Remove'], { type: 'button' }) : null;
+    const results = R.el('div', 'art-results');
+    const status = R.el('p', 'muted art-status', null, { role: 'status' });
+    body.append(
+      R.el('div', 'art-top', [preview, R.el('div', 'art-top-text', [
+        R.el('div', 'song-title ellipsis', t.title), R.el('div', 'song-sub ellipsis', t.artistName),
+        R.el('div', 'btn-row', [uploadBtn, frameBtn, removeBtn]), file,
+      ])]),
+      R.el('form', 'art-search', [R.el('label', 'pill-input', [R.icon('music', 'sm'), iTitle]), R.el('label', 'pill-input', [R.icon('users', 'sm'), iArtist]), searchBtn], { onsubmit: (e) => { e.preventDefault(); search(); } }),
+      status, results,
+    );
+    const done = (msg) => { d.close(); R.toast(msg); onSaved && onSaved(); };
+    async function save(blob) {
+      const r = await R.request('PUT', '/api/thumbnails?trackId=' + encodeURIComponent(t.id), blob, true);
+      if (r.ok) done('Artwork updated'); else R.toast(R.errorOf(r, 'Couldn’t save that image'), true);
+    }
+    file.addEventListener('change', () => {
+      const f = file.files && file.files[0];
+      if (!f) return;
+      if (f.size > 2 * 1024 * 1024) { R.toast('Pick an image under 2 MB', true); return; }
+      save(f);
+    });
+    if (frameBtn) frameBtn.addEventListener('click', async () => {
+      frameBtn.disabled = true; frameBtn.lastChild.textContent = 'Capturing…';
+      const blob = await R.grabFrame(t);
+      frameBtn.disabled = false; frameBtn.lastChild.textContent = 'Use a video frame';
+      if (blob) save(blob); else R.toast('Couldn’t read a frame from this video', true);
+    });
+    if (removeBtn) removeBtn.addEventListener('click', async () => {
+      const r = await R.del('/api/thumbnails?trackId=' + encodeURIComponent(t.id));
+      if (r.ok) done(r.data.embedded ? 'Back to the file’s own artwork' : 'Artwork removed'); else R.toast(R.errorOf(r, 'Couldn’t remove it'), true);
+    });
+    let searchSeq = 0;
+    async function search() {
+      const seq = ++searchSeq;
+      R.clear(results);
+      status.textContent = '';
+      for (let i = 0; i < 8; i++) results.append(R.el('div', 'art-cand skeleton-card', [R.el('div', 'skeleton art-sq'), R.el('div', 'skeleton line'), R.el('div', 'skeleton line short')]));
+      const q = '?trackId=' + encodeURIComponent(t.id) + '&title=' + encodeURIComponent(iTitle.value.trim()) + '&artist=' + encodeURIComponent(iArtist.value.trim());
+      const r = await R.get('/api/artwork/search' + q);
+      if (seq !== searchSeq || !d.open) return; // a newer search replaced this one
+      R.clear(results);
+      if (!r.ok) { status.textContent = R.errorOf(r, 'Search failed'); return; }
+      if (!r.data.length) { status.textContent = 'Nothing found. Try a shorter title, or upload an image.'; return; }
+      status.textContent = 'Pick one to use it. Covers come from MusicBrainz and the Cover Art Archive' + (r.data.some((c) => c.source === 'youtube') ? '; video thumbnails from YouTube.' : '.');
+      r.data.forEach((c, i) => {
+        const img = R.el('img', null, null, { alt: '', loading: 'lazy', decoding: 'async', src: '/api/artwork/preview?source=' + c.source + '&id=' + encodeURIComponent(c.id) + '&mt=' + encodeURIComponent(R.mediaToken()) });
+        const sq = R.el('div', 'art-sq skeleton', img);
+        img.addEventListener('load', () => sq.classList.remove('skeleton'), { once: true });
+        const btn = R.el('button', 'art-cand' + (c.source === 'youtube' ? ' wide' : ''), [
+          sq,
+          R.el('div', 'art-cand-title ellipsis', c.title, { title: c.title }),
+          R.el('div', 'art-cand-sub ellipsis', c.subtitle || (c.source === 'youtube' ? 'YouTube' : 'Album cover')),
+        ], { type: 'button', style: { animationDelay: (i * 30) + 'ms' } });
+        img.addEventListener('error', () => btn.remove(), { once: true }); // no cover for this release
+        btn.addEventListener('click', async () => {
+          results.querySelectorAll('.art-cand').forEach((b) => (b.disabled = true));
+          btn.classList.add('busy');
+          const a = await R.post('/api/artwork/apply', { trackId: t.id, source: c.source, id: c.id });
+          results.querySelectorAll('.art-cand').forEach((b) => (b.disabled = false));
+          btn.classList.remove('busy');
+          if (a.ok) done('Artwork updated'); else R.toast(R.errorOf(a, 'Couldn’t use that image'), true);
+        });
+        results.append(btn);
+      });
+    }
+    search();
   }
 
   // --- uploads & imports -----------------------------------------------------------------------
@@ -258,31 +409,85 @@
 
     let format = 'audio';
     const seg = R.el('div', 'seg', [['audio', 'Audio (MP3)'], ['video', 'Video (MP4)'], ['both', 'Both']].map(([id, label]) => R.el('button', id === format ? 'active' : '', label, { type: 'button', onclick: (e) => { format = id; seg.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === e.currentTarget)); } })));
-    const url = R.el('input', null, null, { type: 'url', placeholder: 'https://www.youtube.com/watch?v=…', 'aria-label': 'Video link', required: true });
-    const result = R.el('div', 'uploads');
+    const url = R.el('input', null, null, { type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', placeholder: 'YouTube, Dailymotion, SoundCloud, a file link or magnet:…', 'aria-label': 'Link', required: true });
+    const jobsBox = R.el('div', 'uploads import-jobs');
     const go = R.el('button', 'btn primary', 'Import', { type: 'submit' });
-    const form = R.el('form', null, [R.el('label', 'field', ['Link', url]), seg, go, R.el('p', 'muted', 'Only import media you have the right to keep. Needs yt-dlp and ffmpeg on the server. Imports can take a few minutes.', { style: { fontSize: '12px' } }), result], { style: { display: 'flex', flexDirection: 'column', gap: '12px' } });
+    const hint = R.el('p', 'muted import-hint');
+    const describe = () => {
+      const v = url.value.trim().toLowerCase();
+      hint.textContent = !v ? 'Video and music sites download with yt-dlp; links straight to a file download as they are; magnet links need aria2 on the server.'
+        : v.startsWith('magnet:') ? 'Magnet link: every audio and video file in the torrent is added.'
+        : /\.(mp3|m4a|aac|flac|wav|ogg|opus|mp4|m4v|mkv|webm|mov)(\?|#|$)/.test(v) ? 'Direct file: downloaded as it is.'
+        : 'Page on a video or music site: downloaded with yt-dlp in the format you pick.';
+      seg.classList.toggle('hidden', v.startsWith('magnet:') || /\.(mp3|m4a|aac|flac|wav|ogg|opus|mp4|m4v|mkv|webm|mov)(\?|#|$)/.test(v));
+    };
+    url.addEventListener('input', describe);
+    const form = R.el('form', 'import-form', [
+      R.el('label', 'field', ['Link', url]), seg, go, hint,
+      R.el('p', 'muted', 'Only import media you have the right to keep. DRM services such as Spotify or Apple Music can’t be downloaded.', { style: { fontSize: '12px' } }),
+    ]);
+    const jobRow = (j) => {
+      const pct = j.progress == null ? null : Math.round(j.progress * 100);
+      const state = j.state === 'done' ? R.el('span', 'status ok', j.message || 'Added')
+        : j.state === 'error' ? R.el('span', 'err', j.message || 'Failed')
+        : j.state === 'cancelled' ? R.el('span', 'muted', 'Cancelled')
+        : R.el('span', 'muted', j.state === 'queued' ? 'Waiting…' : (pct == null ? 'Starting…' : pct + '%'));
+      const active = j.state === 'queued' || j.state === 'running';
+      const icon = j.source === 'magnet' ? 'link' : j.source === 'direct' ? 'download' : 'video';
+      return R.el('div', 'upload-row import-job' + (active ? ' active' : ''), [
+        R.el('div', 'line', [
+          R.el('span', 'ellipsis job-label', [R.icon(icon, 'sm'), j.label], { title: j.label }),
+          R.el('span', 'job-right', [state, R.iconButton('close', active ? 'Cancel import' : 'Clear', async () => { await R.del('/api/imports/' + j.id); refresh(); }, 'tiny')]),
+        ]),
+        active ? R.el('div', 'bar thin' + (pct == null ? ' indeterminate' : ''), R.el('span', null, null, { style: { width: (pct == null ? 30 : pct) + '%' } })) : null,
+        active && j.detail ? R.el('div', 'muted job-detail ellipsis', j.detail) : null,
+        j.state === 'done' && j.files.length ? R.el('div', 'muted job-detail ellipsis', j.files.join(', ')) : null,
+      ]);
+    };
+    let timer = null; let mounted = false;
+    async function refresh() {
+      const r = await R.get('/api/imports');
+      if (!r.ok) return null;
+      if (mounted && !document.body.contains(jobsBox)) return null; // left the page
+      R.clear(jobsBox);
+      r.data.jobs.forEach((j) => jobsBox.append(jobRow(j)));
+      clearTimeout(timer);
+      if (r.data.jobs.some((j) => j.state === 'queued' || j.state === 'running')) timer = setTimeout(refresh, 1000);
+      return r.data;
+    }
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!url.value.trim()) return;
-      go.disabled = true; go.textContent = 'Importing…';
-      const row = R.el('div', 'upload-row', [R.el('div', 'line', [R.el('span', 'ellipsis', url.value.trim()), R.el('span', 'muted', 'Working…')])]);
-      result.prepend(row);
+      go.disabled = true; go.classList.add('busy');
       const res = await R.post('/api/tracks/import?url=' + encodeURIComponent(url.value.trim()) + '&format=' + format);
-      go.disabled = false; go.textContent = 'Import';
-      const status = row.querySelector('.line span:last-child');
-      if (res.ok && res.data && res.data.status === 'imported') { status.textContent = 'Added ' + res.data.trackCount + ' file(s)'; status.className = 'status ok'; url.value = ''; }
-      else { status.textContent = (res.data && (res.data.message || res.data.error)) || 'Import failed'; status.className = 'err'; }
+      go.disabled = false; go.classList.remove('busy');
+      if (!res.ok) { R.toast(R.errorOf(res, 'Couldn’t start the import'), true); return; }
+      url.value = ''; describe();
+      refresh();
     });
-    const importCard = R.el('div', 'aside', card('Import from a link', null, R.el('p', null, 'Checking…')));
+    const importCard = R.el('div', 'aside', card('Import from a link', null, R.skeletonRows(2)));
     m.append(R.el('div', 'split', [R.el('div', 'grow', card('Upload files', null, [drop, list])), importCard]));
-    const ov = await R.get('/api/admin/overview');
-    const enabled = ov.ok && ov.data.server.linkImport;
+    const st = await refresh();
     R.clear(importCard);
-    importCard.append(card('Import from a link', null, enabled ? form : [
-      R.el('p', null, 'Link import is turned off on this server.'),
-      R.el('p', null, 'It downloads media with yt-dlp, which is only legal for media you have the right to keep, so it is off by default. To turn it on, restart the server with --enable-link-import or RESONA_ENABLE_LINK_IMPORT=1.', { style: { fontSize: '13px' } }),
-    ]));
+    describe();
+    if (st && st.enabled) {
+      const missing = [!st.ytDlp && 'yt-dlp (video and music sites)', !st.ffmpeg && 'ffmpeg (MP3 conversion)', !st.aria2c && 'aria2 (magnet links)'].filter(Boolean);
+      mounted = true;
+      importCard.append(card('Import from a link', null, [form,
+        missing.length ? R.el('p', 'muted', ['Not installed: ' + missing.join(', ') + '. ', R.el('a', null, 'Install tools', { href: '#/settings' })], { style: { fontSize: '12px' } }) : null,
+        jobsBox]));
+    } else {
+      const turnOn = R.el('button', 'btn primary', 'Turn on link import', { type: 'button' });
+      turnOn.addEventListener('click', async () => {
+        const r = await R.request('PUT', '/api/admin/settings', { linkImport: true });
+        if (r.ok) { R.toast('Link import is on'); uploads(); } else R.toast(R.errorOf(r, 'Couldn’t turn it on'), true);
+      });
+      importCard.append(card('Import from a link', null, [
+        R.el('p', null, 'Download songs and videos from YouTube, Dailymotion, SoundCloud and other sites, direct file links or magnet links.'),
+        R.el('p', null, 'Only import media you have the right to keep. That’s why it’s off until you turn it on.', { style: { fontSize: '13px' } }),
+        R.el('div', 'btn-row', [turnOn]),
+      ]));
+    }
   }
 
   // --- users -----------------------------------------------------------------------------------
@@ -390,7 +595,7 @@
   // --- sessions --------------------------------------------------------------------------------
   async function sessionsView() {
     const m = R.clear(mainEl());
-    m.append(pageHead('Sessions & devices', 'Everywhere someone is signed in. Sessions expire 7 days after sign-in.'));
+    m.append(pageHead('Sessions & devices', 'Everywhere someone is signed in. A session ends after 7 days without use, and 30 days after sign-in at the latest.'));
     const res = await R.get('/api/admin/sessions');
     if (!res.ok) { failed(m, res); return; }
     const table = R.el('table', 'list', [R.el('thead', null, R.el('tr', null, [R.el('th', null, 'Device'), R.el('th', null, 'User'), R.el('th', null, 'Address'), R.el('th', null, 'Signed in'), R.el('th', null, 'Last seen'), R.el('th', null, 'Expires'), R.el('th')]))]);
@@ -436,6 +641,108 @@
     draw();
   }
 
+  // --- analytics -------------------------------------------------------------------------------
+  // Built from the server's own play history; nothing is sent anywhere else.
+  const anState = { days: 30, userId: '' };
+  function fmtHours(ms) {
+    if (ms > 0 && ms < 60000) return Math.max(1, Math.round(ms / 1000)) + ' s';
+    const mins = Math.round(ms / 60000);
+    if (mins < 60) return mins + ' min';
+    const h = mins / 60;
+    return (h < 10 ? h.toFixed(1) : Math.round(h).toLocaleString()) + ' h';
+  }
+  function columnChart(values, labels, titles, cls) {
+    const max = Math.max(1, ...values);
+    return R.el('div', 'colchart' + (cls ? ' ' + cls : ''), values.map((v, i) => R.el('div', 'col', [
+      R.el('div', 'col-bar', R.el('span', null, null, { style: { height: (v / max * 100) + '%' } })),
+      labels[i] ? R.el('div', 'col-label', labels[i]) : R.el('div', 'col-label', ' '),
+    ], { title: titles[i] })));
+  }
+  function rankList(items, label, sub, value) {
+    if (!items.length) return R.el('p', 'muted', 'No plays in this period.');
+    const max = Math.max(1, ...items.map(value));
+    return R.el('ol', 'rank', items.map((it, i) => R.el('li', null, [
+      R.el('span', 'rank-n', String(i + 1)),
+      R.el('div', 'rank-body', [
+        R.el('div', 'rank-line', [R.el('span', 'ellipsis rank-title', label(it)), R.el('span', 'rank-val', sub(it))]),
+        bar(value(it) / max * 100, true),
+      ]),
+    ])));
+  }
+  async function analytics() {
+    const m = R.clear(mainEl());
+    const userSel = R.el('select', null, [R.el('option', null, 'Everyone', { value: '' })], { 'aria-label': 'Listener' });
+    const chips = R.el('div', 'chips');
+    [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '12 months']].forEach(([d, label]) => chips.append(
+      R.el('button', 'chip' + (anState.days === d ? ' active' : ''), label, { type: 'button', onclick: () => { anState.days = d; analytics(); } })));
+    m.append(pageHead('Analytics', 'What people play on this server. Stored on the server only; nothing is sent anywhere.', [chips, userSel]));
+    const body = R.el('div', null, null, { style: { display: 'flex', flexDirection: 'column', gap: '20px' } });
+    m.append(body);
+    const q = '?days=' + anState.days + (anState.userId ? '&userId=' + encodeURIComponent(anState.userId) : '');
+    const sk = skeletonDash(); body.append(sk);
+    const [an, users] = await Promise.all([R.get('/api/admin/analytics' + q), R.get('/api/users')]);
+    sk.remove();
+    if (users.ok) (users.data || []).forEach((u) => userSel.append(R.el('option', null, u.username, { value: u.id, selected: u.id === anState.userId ? true : null })));
+    userSel.addEventListener('change', () => { anState.userId = userSel.value; analytics(); });
+    if (!an.ok) { failed(body, an); return; }
+    const a = an.data; const t = a.totals;
+
+    const stat = (label, value, hint) => R.el('div', 'stat', [R.el('span', 'stat-label', label), R.el('span', 'stat-value', value), R.el('span', 'stat-hint', hint || ' ')]);
+    body.append(R.el('div', 'stats', [
+      stat('Plays', t.plays.toLocaleString(), 'Counted after 30 s or half a song'),
+      stat('Time played', fmtHours(t.listenedMs), fmtHours(t.audioMs) + ' music · ' + fmtHours(t.videoMs) + ' video'),
+      stat('Video watched', fmtHours(t.videoMs)),
+      stat('Listeners', String(t.activeUsers), anState.userId ? 'Filtered to one person' : 'People who played anything'),
+      stat('Different songs', t.uniqueTracks.toLocaleString()),
+      stat('Played to the end', t.completionRate + '%', t.sessions.toLocaleString() + ' plays started'),
+    ]));
+
+    if (!t.sessions) {
+      body.append(R.el('section', 'dcard', R.el('div', 'empty', [R.icon('chart', 'lg'), R.el('h3', null, 'No plays yet'), R.el('p', null, 'Once people listen or watch in the web player, charts show up here.')])));
+    } else {
+      const days = a.perDay;
+      const step = days.length > 60 ? 30 : days.length > 14 ? 7 : 1;
+      const dayLabels = days.map((d, i) => (i % step === 0 ? new Date(d.day + 'T00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : ''));
+      const dayTitles = days.map((d) => new Date(d.day + 'T00:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) + ': ' + d.plays + ' plays · ' + fmtHours(d.ms));
+      const hourLabels = a.byHour.map((_, h) => (h % 6 === 0 ? String(h).padStart(2, '0') + ':00' : ''));
+      const hourTitles = a.byHour.map((n, h) => String(h).padStart(2, '0') + ':00–' + String(h).padStart(2, '0') + ':59: ' + n + ' plays');
+      body.append(card('Plays per day', R.el('span', 'muted', a.timeZone), columnChart(days.map((d) => d.plays), dayLabels, dayTitles, days.length > 90 ? 'dense' : '')));
+      body.append(R.el('div', 'cards', [
+        card('Top songs', null, rankList(a.topTracks, (x) => x.title + (x.isVideo ? ' (video)' : ''), (x) => x.plays + ' · ' + x.artistName, (x) => x.plays)),
+        card('Top artists', null, rankList(a.topArtists, (x) => x.artistName, (x) => x.plays + ' plays', (x) => x.plays)),
+        card('Top listeners', null, rankList(a.topUsers, (x) => x.username, (x) => fmtHours(x.ms) + ' · ' + R.timeAgo(x.lastPlayedMs), (x) => x.ms)),
+        card('Time of day', null, columnChart(a.byHour, hourLabels, hourTitles, 'hours')),
+      ]));
+    }
+
+    // Play log: every play, newest first, with paging.
+    const tbody = R.el('tbody');
+    const table = R.el('table', 'list play-log', [R.el('thead', null, R.el('tr', null, [R.el('th', null, 'When'), R.el('th', null, 'Who'), R.el('th', null, 'What'), R.el('th', null, 'Played'), R.el('th', null, 'App')])), tbody]);
+    const more = R.el('button', 'btn ghost small hidden', 'Show more', { type: 'button' });
+    let before = null;
+    async function loadLog() {
+      more.disabled = true;
+      const res = await R.get('/api/admin/history?limit=100' + (anState.userId ? '&userId=' + encodeURIComponent(anState.userId) : '') + (before ? '&before=' + before : ''));
+      more.disabled = false;
+      if (!res.ok) { R.toast(R.errorOf(res, 'Couldn’t load the play log'), true); return; }
+      for (const e of res.data) {
+        tbody.append(R.el('tr', null, [
+          R.el('td', 'nowrap', R.fmtDateTime(e.startedAtMs)),
+          R.el('td', 'nowrap', e.username || 'Deleted user'),
+          R.el('td', 'log-what', R.el('div', 'ellipsis', [R.el('div', 'song-title ellipsis', [e.isVideo ? R.icon('video', 'sm') : null, e.isVideo ? ' ' : null, e.title]), R.el('div', 'song-sub ellipsis', e.artistName)])),
+          R.el('td', 'nowrap', e.completed ? R.el('span', 'status ok', [R.icon('check', 'sm'), 'Finished']) : R.fmtTime(e.playedMs) + (e.durationMs ? ' of ' + R.fmtTime(e.durationMs) : '')),
+          R.el('td', 'muted nowrap', e.client || '—'),
+        ]));
+      }
+      if (res.data.length) before = res.data[res.data.length - 1].startedAtMs;
+      more.classList.toggle('hidden', res.data.length < 100);
+      if (!tbody.childNodes.length) tbody.append(R.el('tr', null, R.el('td', 'muted', 'No plays yet.', { colspan: '5' })));
+    }
+    more.addEventListener('click', loadLog);
+    body.append(card('Play log', null, [R.el('div', 'table-wrap', table), more]));
+    loadLog();
+  }
+
   // --- settings --------------------------------------------------------------------------------
   async function settings() {
     const m = R.clear(mainEl());
@@ -443,6 +750,8 @@
     const res = await R.get('/api/admin/overview');
     if (!res.ok) { failed(m, res); return; }
     const srv = res.data.server; const scan = res.data.scan;
+    const importsCard = card('Imports and tools', null, R.skeletonRows(3));
+    loadTools(importsCard);
     m.append(R.el('div', 'cards', [
       card('Network', null, [kv('Listening on', srv.host + ':' + srv.port), kv('Flag', '--host / --port'), kv('Environment', 'RESONA_HOST / RESONA_PORT'),
         R.el('p', null, srv.host === '127.0.0.1' || srv.host === 'localhost' ? 'Only this computer can connect. Put a reverse proxy with HTTPS in front to reach it from other devices.' : 'Other devices on your network can connect. Use HTTPS if it is reachable from the internet.', { style: { fontSize: '13px' } })]),
@@ -451,16 +760,56 @@
         kv('Flag', '--scan-root (repeatable)'), kv('Environment', 'RESONA_SCAN_ROOTS'),
       ]),
       card('Storage', null, [kv('Data folder', srv.dataDir), kv('Flag', '--data-dir'), kv('Upload limit', 'RESONA_MAX_UPLOAD_MB (default 512 MB)')]),
-      card('Imports', null, [
-        kv('Link import', srv.linkImport ? 'On' : 'Off', srv.linkImport ? 'yes' : null), kv('Turn on with', '--enable-link-import / RESONA_ENABLE_LINK_IMPORT=1'),
-        kv('yt-dlp', srv.ytDlp ? 'Installed' : 'Not found', srv.ytDlp ? 'yes' : 'no'), kv('ffmpeg', srv.ffmpeg ? 'Installed' : 'Not found', srv.ffmpeg ? 'yes' : 'no'),
-        kv('Custom path', 'RESONA_YTDLP_PATH'), kv('Timeout', 'RESONA_YTDLP_TIMEOUT_SECONDS'),
-      ]),
+      importsCard,
       card('Privacy', null, [
         kv('Telemetry', 'None'), kv('Online lookups', (srv.lookups || []).join(', ')),
         R.el('p', null, 'Lookups send a song’s title, artist and length to these services to find lyrics and artwork. No account or personal data is sent.', { style: { fontSize: '13px' } }),
       ]),
     ]));
+  }
+
+  async function loadTools(box) {
+    const [tr, sr] = await Promise.all([R.get('/api/admin/tools'), R.get('/api/admin/settings')]);
+    if (!tr.ok || !sr.ok) return;
+    const set = sr.data;
+    const toggle = R.el('input', null, null, { type: 'checkbox', role: 'switch', checked: set.linkImport, disabled: set.linkImportLockedOn, 'aria-label': 'Allow link import' });
+    toggle.addEventListener('change', async () => {
+      const r = await R.request('PUT', '/api/admin/settings', { linkImport: toggle.checked });
+      if (r.ok) R.toast(toggle.checked ? 'Link import is on' : 'Link import is off'); else { toggle.checked = !toggle.checked; R.toast(R.errorOf(r, 'Couldn’t change it'), true); }
+    });
+    const what = { 'yt-dlp': 'Downloads from YouTube, Dailymotion, SoundCloud and other sites', ffmpeg: 'Converts to MP3 and makes video thumbnails', aria2c: 'Downloads magnet links' };
+    const rows = tr.data.map((t) => {
+      const btn = t.installable ? R.el('button', 'btn small ' + (t.available ? 'ghost' : 'light'), t.installing ? 'Installing…' : t.available ? 'Update' : 'Install', { type: 'button', disabled: t.installing }) : null;
+      if (btn) btn.addEventListener('click', async () => {
+        btn.disabled = true; btn.classList.add('busy');
+        const r = await R.post('/api/admin/tools/' + t.id + '/install');
+        if (!r.ok) { btn.disabled = false; btn.classList.remove('busy'); R.toast(R.errorOf(r, 'Couldn’t start'), true); return; }
+        R.toast((t.available ? 'Updating ' : 'Installing ') + t.id + '… this can take a minute');
+        const poll = async () => {
+          const s = await R.get('/api/admin/tools?fresh=1');
+          const now = s.ok && s.data.find((x) => x.id === t.id);
+          if (now && now.installing) { setTimeout(poll, 1500); return; }
+          if (now && now.available) R.toast(t.id + ' ' + (now.version || '') + ' is ready');
+          else R.toast('Couldn’t install ' + t.id + '. See Activity for details.', true);
+          loadTools(box);
+        };
+        setTimeout(poll, 1500);
+      });
+      return R.el('div', 'tool-row', [
+        R.el('div', 'tool-text', [
+          R.el('div', 'tool-name', [t.id, R.el('span', t.available ? 'status ok' : 'status bad', t.available ? (t.version || 'Installed') : 'Not found')]),
+          R.el('div', 'muted tool-sub', what[t.id] + (t.available && t.source === 'managed' ? ' · installed by Resona' : '')),
+          !t.available && !t.installable ? R.el('code', 'tool-hint', t.hint) : null,
+        ]),
+        btn,
+      ]);
+    });
+    R.clear(box);
+    box.append(
+      R.el('div', 'dcard-head', R.el('h2', null, 'Imports and tools')),
+      R.el('label', 'switch-row', [R.el('span', null, [R.el('strong', null, 'Allow link import'), R.el('span', 'muted', set.linkImportLockedOn ? 'Turned on by --enable-link-import' : 'Signed-in users can add media from links')]), toggle]),
+      ...rows,
+    );
   }
 
   // --- account ---------------------------------------------------------------------------------
@@ -511,7 +860,8 @@
     document.title = section.label + ' — Resona Server';
     mainEl().focus({ preventScroll: true });
     window.scrollTo(0, 0);
-    ({ overview, library, uploads, users, sessions: sessionsView, activity, settings, account })[section.id]();
+    const me = mainEl(); me.classList.remove('enter'); void me.offsetWidth; me.classList.add('enter');
+    ({ overview, library, uploads, analytics, users, sessions: sessionsView, activity, settings, account })[section.id]();
   }
 
   async function showDash() {

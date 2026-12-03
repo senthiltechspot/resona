@@ -25,7 +25,8 @@
     const params = new URLSearchParams(query || '');
     return { name: parts[0] || 'home', arg: parts.slice(1).join('/'), params };
   }
-  async function route() {
+  async function route(opts) {
+    const quiet = !!(opts && opts.quiet);
     if (suppressNext) { suppressNext = false; return; }
     const r = parse(location.hash);
     const wasEditor = parse(currentHash).name === 'lyrics';
@@ -36,7 +37,12 @@
     if (parse(currentHash).name === 'video' && !(r.name === 'video' && parse(currentHash).arg === r.arg)) VideoView.leave();
     currentHash = location.hash;
     setActive(r);
-    $('main').scrollTop = 0;
+    const viewEl = $('view');
+    if (!quiet) {
+      $('main').scrollTop = 0;
+      // Re-run the page's entrance animation.
+      viewEl.classList.remove('enter'); void viewEl.offsetWidth; viewEl.classList.add('enter');
+    }
     const search = $('search');
     if (r.name !== 'search' && document.activeElement !== search) search.value = '';
     switch (r.name) {
@@ -50,6 +56,7 @@
       case 'videos': return VideoView.page();
       case 'video': return VideoView.open(r.arg);
       case 'library': return Library.library();
+      case 'history': return PlayHistory.page();
       case 'now-playing': return Player.renderNowPlaying(r.arg || null);
       case 'lyrics': return LyricsEditor.open(r.arg, { find: r.params.get('find') === '1' });
       default: return Library.home();
@@ -103,8 +110,19 @@
   }
 
   // --- sign-in ---------------------------------------------------------------------------------
+  // Library pages redraw in place when the background refresh finds changes (or media URLs change).
+  const LIST_ROUTES = new Set(['home', 'albums', 'album', 'artists', 'artist', 'songs', 'recent', 'videos', 'library', 'search']);
+  function redrawQuietly() {
+    if (app.classList.contains('hidden') || !LIST_ROUTES.has(parse(location.hash).name)) return;
+    const top = $('main').scrollTop;
+    Promise.resolve(route({ quiet: true })).then(() => { $('main').scrollTop = top; });
+  }
+  document.addEventListener('resona:library-changed', redrawQuietly);
+  document.addEventListener('resona:media-token', redrawQuietly);
+
   async function showApp() {
-    await R.refreshMediaToken();
+    // With a token saved from the last visit the app draws at once; otherwise wait for one.
+    if (R.loadSavedMediaToken()) R.refreshMediaToken(); else await R.refreshMediaToken();
     login.classList.add('hidden');
     app.classList.remove('hidden');
     applyUser(R.user());
@@ -145,6 +163,7 @@
   });
 
   Player.wire();
+  PlayHistory.wire();
 
   (async () => {
     if (!R.token()) { showLogin(''); return; }

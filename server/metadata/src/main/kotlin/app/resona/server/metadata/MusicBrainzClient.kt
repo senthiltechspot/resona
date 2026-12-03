@@ -75,6 +75,43 @@ class MusicBrainzClient(
         return null
     }
 
+    /** A release that may have cover art in the Cover Art Archive. */
+    data class Release(val id: String, val title: String, val artist: String?, val date: String?)
+
+    /**
+     * Releases for the manual artwork picker: the albums the song appears on (recording search) and,
+     * when [album] is given, releases with that title. Up to [limit], best matches first.
+     */
+    suspend fun searchReleases(title: String, artist: String?, album: String?, limit: Int = 12): List<Release> {
+        fun q(v: String) = "\"" + v.trim().replace("\"", "") + "\""
+        val artistPart = artist?.takeIf { it.isNotBlank() && it != "Unknown artist" }?.let { " AND artist:" + q(it) }.orEmpty()
+        val out = LinkedHashMap<String, Release>()
+        if (!album.isNullOrBlank()) {
+            val url = "https://musicbrainz.org/ws/2/release/".toHttpUrl().newBuilder()
+                .addQueryParameter("query", "release:" + q(album) + artistPart).addQueryParameter("fmt", "json")
+                .addQueryParameter("limit", "6").build().toString()
+            getJsonArray(url, "releases")?.forEach { el -> releaseOf(el.jsonObject)?.let { out.putIfAbsent(it.id, it) } }
+        }
+        if (title.isNotBlank()) {
+            val url = "https://musicbrainz.org/ws/2/recording/".toHttpUrl().newBuilder()
+                .addQueryParameter("query", "recording:" + q(title) + artistPart).addQueryParameter("fmt", "json")
+                .addQueryParameter("limit", "8").build().toString()
+            getJsonArray(url, "recordings")?.forEach { rec ->
+                val recArtist = rec.jsonObject["artist-credit"]?.jsonArray?.firstOrNull()?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
+                rec.jsonObject["releases"]?.jsonArray?.forEach { el ->
+                    releaseOf(el.jsonObject, recArtist)?.let { out.putIfAbsent(it.id, it) }
+                }
+            }
+        }
+        return out.values.take(limit)
+    }
+
+    private fun releaseOf(o: kotlinx.serialization.json.JsonObject, fallbackArtist: String? = null): Release? {
+        val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return null
+        val artist = o["artist-credit"]?.jsonArray?.firstOrNull()?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull ?: fallbackArtist
+        return Release(id, o["title"]?.jsonPrimitive?.contentOrNull ?: "Untitled", artist, o["date"]?.jsonPrimitive?.contentOrNull)
+    }
+
     private suspend fun getJsonArray(url: String, key: String): List<JsonElement>? = rateLock.withLock {
         val elapsed = System.currentTimeMillis() - lastCallMs
         if (elapsed in 0 until minIntervalMs) delay(minIntervalMs - elapsed)

@@ -15,7 +15,7 @@ import kotlinx.serialization.json.*
  */
 class YouTubeClient(private val client: OkHttpClient = OkHttpClient()) {
 
-    data class Match(val videoId: String, val thumbnailUrl: String?)
+    data class Match(val videoId: String, val thumbnailUrl: String?, val title: String? = null)
 
     suspend fun search(title: String, artist: String): Match? = withContext(Dispatchers.IO) {
         val key = System.getenv("RESONA_YOUTUBE_API_KEY")?.takeIf { it.isNotBlank() } ?: return@withContext null
@@ -29,6 +29,7 @@ class YouTubeClient(private val client: OkHttpClient = OkHttpClient()) {
         val item = obj["items"]?.jsonArray?.firstOrNull()?.jsonObject ?: return@withContext null
         val videoId = item["id"]?.jsonObject?.get("videoId")?.jsonPrimitive?.contentOrNull ?: return@withContext null
         val thumbnail = item["snippet"]?.jsonObject?.get("thumbnails")?.jsonObject?.get("medium")?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
-        if (videoId == null) null else Match(videoId, thumbnail)
+        val title = item["snippet"]?.jsonObject?.get("title")?.jsonPrimitive?.contentOrNull
+        if (videoId == null) null else Match(videoId, thumbnail, title)
     }
 }

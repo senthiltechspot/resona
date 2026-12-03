@@ -14,7 +14,12 @@ telemetry. See [ADR-003](docs/architecture/ADR-003-self-hosted-server.md) and
   playback, queue, seek/volume, synced lyrics, OS media-key support. Works in Chrome/Firefox/Safari
   on **Linux, macOS and Windows** with nothing to install.
 - **Dashboard** at `/dashboard`: create/delete users, reset passwords, upload audio/video files,
-  import media from a YouTube URL, and rescan the library.
+  import media from a link (direct file, YouTube and other sites, magnet), rescan the library, and see **analytics** (plays, time played,
+  top songs/artists/listeners, a play log).
+- **History**: every user sees what they've listened to and watched, and can delete it.
+- **Video thumbnails**: embedded artwork, else the YouTube thumbnail for YouTube downloads, else a
+  frame from the video. `RESONA_YOUTUBE_THUMBNAILS=0` turns off YouTube lookups;
+  `RESONA_FFMPEG_PATH` points at a custom `ffmpeg`.
 - **Android app**: connect with the server URL + any server account (username + password).
 
 ## Quick start: Docker (recommended)
@@ -35,14 +40,16 @@ proxy with HTTPS in front (Caddy, nginx, Traefik), or on a trusted LAN change th
 `docker-compose.yml` to `"8169:8169"`.
 
 Prebuilt images are published for each release: `ghcr.io/senthiltechspot/resona:<version>`
-(Intel and ARM, e.g. Raspberry Pi), plus `:<version>-link-import` with yt-dlp included.
+(Intel and ARM, e.g. Raspberry Pi). It includes ffmpeg, yt-dlp and aria2c; `:<version>-slim`
+leaves them out (smaller, no link import or ffmpeg thumbnails).
 
 ## Quick start: Linux installer (Jellyfin-style)
 
 On a systemd host, `install.sh` sets up the server end to end: it creates a `resona` system user,
 installs the distribution to `/opt/resona`, puts data in `/var/lib/resona`, config in
-`/etc/resona/resona.env`, scans `/srv/music` and installs the systemd unit. Add
-`--with-link-import` to also install `ffmpeg` + `yt-dlp` and turn on link imports. It is
+`/etc/resona/resona.env`, scans `/srv/music` and installs the systemd unit, and installs
+`ffmpeg`, `aria2` and `yt-dlp` (skip with `--no-deps`). Add `--with-link-import` to also turn on
+link imports. It is
 idempotent — re-run it to upgrade.
 
 From a source checkout (needs JDK 17):
@@ -158,13 +165,25 @@ type for your OS: `deb`, `rpm`, `dmg`, `msi`).
 
 ## Importing from links (optional, off by default)
 
-The dashboard can download media from a link with `yt-dlp` into the uploads folder. It is **off
-by default**: turn it on with `--enable-link-import` / `RESONA_ENABLE_LINK_IMPORT=1`, and install
-`yt-dlp` + `ffmpeg` (the `:<version>-link-import` Docker image and `install.sh
---with-link-import` include them; `RESONA_YTDLP_PATH` points at a custom binary). Choose
-**Audio (MP3)**, **Video (MP4)** or **Both**; files get embedded thumbnail + metadata. Long downloads are bounded by
-`RESONA_YTDLP_TIMEOUT_SECONDS` (default `900`). Only download content you have the right to use
-on your server.
+The dashboard (Uploads) can download media from:
+
+- a **direct link** to a media file (`.mp3`, `.flac`, `.mp4`, …) — no extra tools needed;
+- a **site link** — YouTube, Dailymotion, Vimeo, SoundCloud, Bandcamp and the other sites
+  [yt-dlp](https://github.com/yt-dlp/yt-dlp) supports (needs `yt-dlp`, and `ffmpeg` for MP3/merging);
+- a **magnet link** (needs `aria2c`).
+
+It is **off by default**. An admin turns it on in *Dashboard → Settings → Imports and tools*, or
+start the server with `--enable-link-import` / `RESONA_ENABLE_LINK_IMPORT=1`. The same card shows
+which tools were found and can **install or update yt-dlp and ffmpeg** into `<data>/tools`
+(downloaded from GitHub and checked against the published SHA-256 sums; ffmpeg has no macOS build,
+use `brew install ffmpeg`). Tools are looked up in `RESONA_YTDLP_PATH` / `RESONA_FFMPEG_PATH` /
+`RESONA_ARIA2C_PATH`, then `<data>/tools`, then `PATH`. The default Docker image already has all three.
+
+Choose **Audio (MP3)**, **Video (MP4)** or **Both** for site links. Imports run in the background
+(two at a time) with progress and cancel. Limits: `RESONA_YTDLP_TIMEOUT_SECONDS` (default `1800`),
+`RESONA_TORRENT_TIMEOUT_SECONDS`, `RESONA_IMPORT_MAX_MB` for direct links (default `8192`). Links to
+loopback or private network addresses are refused. Only download content you have the right to
+use on your server.
 
 ## Lyrics
 

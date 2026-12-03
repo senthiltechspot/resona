@@ -67,6 +67,18 @@ input, select, textarea {
   min-width: 0;
 }
 input::placeholder, textarea::placeholder { color: var(--muted); }
+/* Selects draw their own chevron with room to breathe instead of the browser's edge-hugging arrow. */
+select {
+  -webkit-appearance: none; appearance: none;
+  padding-right: 44px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23A7B0AB' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 16px center;
+  background-size: 16px 16px;
+  cursor: pointer;
+}
+select:hover { filter: brightness(1.08); }
+select::-ms-expand { display: none; }
 input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; padding: 0; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
@@ -76,8 +88,13 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; p
   background: var(--raised-2); border-radius: 999px; padding: 0 16px; height: 44px;
   border: 1px solid transparent;
 }
-.pill-input:focus-within { border-color: var(--text); }
-.pill-input input { flex: 1; background: transparent; border: 0; padding: 0; height: 100%; }
+/* The pill shows the focus ring; the input inside it draws no box of its own. */
+.pill-input:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.pill-input input,
+.pill-input input:focus,
+.pill-input input:focus-visible { flex: 1; background: transparent; border: 0; padding: 0; height: 100%; outline: none; box-shadow: none; border-radius: 0; }
+.pill-input input::-webkit-search-decoration,
+.pill-input input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
 .pill-input .ico { color: var(--muted); }
 
 /* Buttons */
@@ -251,6 +268,105 @@ dialog.modal::backdrop { background: rgb(0 0 0 / .6); }
 }
 .brand-mark .ico { width: 18px; height: 18px; }
 
+/* --- Motion: page entrances, image fade-in, skeletons, progress bar ------------------------ */
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+@keyframes pop { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes progress-run { 0% { transform: translateX(-100%) scaleX(.3); } 50% { transform: translateX(10%) scaleX(.6); } 100% { transform: translateX(100%) scaleX(.3); } }
+
+.view.enter, .dash-main.enter { animation: rise .28s cubic-bezier(.2, .7, .3, 1) both; }
+.art img { opacity: 0; transition: opacity .35s ease; }
+.art img.loaded { opacity: 1; }
+
+.skeleton {
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--raised-2) 0%, color-mix(in srgb, var(--raised-2) 60%, var(--text) 8%) 50%, var(--raised-2) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+.skeleton.line { height: 12px; width: 80%; }
+.skeleton.line.short { width: 50%; }
+.skeleton.big { height: 28px; width: 60%; margin: 6px 0; }
+.skeleton.block { height: 140px; width: 100%; margin-top: 12px; }
+.skeleton.thumb { width: 44px; height: 44px; flex: none; }
+.skeleton.art-sq { width: 100%; aspect-ratio: 1; border-radius: 8px; }
+.skeleton-stack { display: flex; flex-direction: column; gap: 8px; flex: 1; }
+.skeleton-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 20px; margin-top: 8px; }
+.skeleton-card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 10px; animation: fade .4s both; }
+.skeleton-rows { display: flex; flex-direction: column; gap: 6px; padding: 4px 0; }
+.skeleton-row { display: flex; gap: 14px; align-items: center; padding: 8px 10px; }
+.skeleton-dash { display: flex; flex-direction: column; gap: 20px; }
+
+.top-progress {
+  position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 1000; overflow: hidden;
+  opacity: 0; transition: opacity .25s; pointer-events: none;
+}
+.top-progress::after {
+  content: ''; position: absolute; inset: 0; background: var(--gradient, var(--accent));
+  transform-origin: left; animation: progress-run 1.1s ease-in-out infinite;
+}
+.top-progress.active { opacity: 1; }
+.top-progress.done { opacity: 0; }
+
+/* Dialogs and toasts slide in instead of appearing. */
+dialog.modal[open] { animation: pop .22s cubic-bezier(.2, .7, .3, 1); }
+dialog.modal[open]::backdrop { animation: fade .2s ease; }
+
+.btn.busy, .art-cand.busy { position: relative; color: transparent !important; pointer-events: none; }
+.btn.busy::after, .art-cand.busy::after {
+  content: ''; position: absolute; inset: 0; margin: auto; width: 18px; height: 18px; border-radius: 50%;
+  border: 2px solid var(--text); border-right-color: transparent; animation: spin .7s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  * { transition: none !important; scroll-behavior: auto !important; }
+  * { transition: none !important; scroll-behavior: auto !important; animation: none !important; }
+  .art img { opacity: 1; }
+}
+
+/* --- Track details and artwork dialogs --------------------------------------------------------- */
+dialog.modal.wide { width: min(820px, calc(100vw - 32px)); margin-top: max(16px, 6vh); margin-bottom: auto; max-height: calc(100vh - max(32px, 12vh)); }
+.modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.modal-head h2 { margin: 0; }
+.modal-actions .spacer { flex: 1; }
+.edit-form { display: flex; flex-direction: column; gap: 14px; }
+.edit-form > p { margin: 0; font-size: 13px; }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.two-col > * { min-width: 0; }
+.file-path span { display: block; color: var(--muted); font-weight: 400; font-size: 13px; padding: 10px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.error:empty { display: none; }
+.row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
+.row-actions .btn { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+/* The actions stay in view while the rest of a wide table scrolls under them. */
+table.list .actions-td { position: sticky; right: 0; background: var(--raised); box-shadow: -14px 0 14px -14px rgb(0 0 0 / .45); }
+table.list tr.selected-row .actions-td { background: var(--raised-2); }
+@media (max-width: 1280px) {
+  .row-actions .lbl { display: none; }
+  .row-actions .btn { padding-left: 8px; padding-right: 8px; }
+}
+.art-top { display: flex; gap: 16px; align-items: center; }
+.art-current .art { width: 96px; height: 96px; border-radius: 10px; }
+.art-top-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.art-top-text .btn-row { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; }
+.art-search { display: grid; grid-template-columns: 1.4fr 1fr auto; gap: 8px; }
+.art-status { margin: 0; font-size: 13px; }
+.art-status:empty { display: none; }
+.art-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; max-height: 52vh; overflow: auto; padding: 2px; }
+.art-cand {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px; text-align: left;
+  background: transparent; border: 1px solid transparent; color: inherit; font: inherit; cursor: pointer;
+  animation: rise .3s both; transition: background .15s, border-color .15s, transform .15s;
+}
+.art-cand:hover:not(:disabled) { background: var(--raised-2); border-color: var(--line); transform: translateY(-2px); }
+.art-cand:disabled { opacity: .6; cursor: default; }
+.art-cand .art-sq { width: 100%; aspect-ratio: 1; border-radius: 8px; overflow: hidden; background: var(--raised-2); }
+.art-cand.wide .art-sq { aspect-ratio: 16 / 9; }
+.art-cand .art-sq img { width: 100%; height: 100%; object-fit: cover; display: block; animation: fade .3s both; }
+.art-cand-title { font-size: 13px; font-weight: 600; }
+.art-cand-sub { font-size: 12px; color: var(--muted); }
+.skeleton-card.art-cand { cursor: default; }
+@media (max-width: 640px) {
+  .two-col, .art-search { grid-template-columns: 1fr; }
+  .art-top { align-items: flex-start; }
 }

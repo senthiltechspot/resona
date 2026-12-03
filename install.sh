@@ -7,7 +7,7 @@
 #
 # It creates the 'resona' system user, /opt/resona, /var/lib/resona,
 # /etc/resona/resona.env and /srv/music, installs a systemd unit, and optionally
-# installs ffmpeg + yt-dlp for YouTube imports. Re-running upgrades in place.
+# installs ffmpeg, aria2 + yt-dlp for link imports. Re-running upgrades in place.
 set -euo pipefail
 
 PROGRAM=${0##*/}
@@ -31,7 +31,7 @@ DATA_SET=0
 MEDIA_SET=0
 USER_SET=0
 NO_SERVICE=0
-INSTALL_DEPS=0
+INSTALL_DEPS=1
 LINK_IMPORT=0
 DRY_RUN=0
 UNINSTALL=0
@@ -54,9 +54,9 @@ Usage: $PROGRAM [options]
   --port PORT           HTTP port (default: $PORT)
   --user NAME           Service user (default: $SERVICE_USER)
   --admin-user NAME     First admin account (default: $ADMIN_USER)
-  --with-link-import    Install ffmpeg + yt-dlp and turn on importing media from links
+  --with-link-import    Also turn on importing media from links (admins can do it in the dashboard)
                         (off by default: only import media you have the right to keep).
-  --no-deps             Do not install ffmpeg / yt-dlp (the default without --with-link-import).
+  --no-deps             Do not install ffmpeg / aria2 / yt-dlp.
   --no-service          Do not install/start the systemd unit.
   --dry-run             Print actions without changing the system (needs --dist-dir).
   --uninstall           Stop and remove the service + binaries (keeps data/config).
@@ -79,7 +79,7 @@ while [ $# -gt 0 ]; do
     --port)        [ $# -ge 2 ] || die "--port needs a value"; PORT=$2; PORT_SET=1; shift 2 ;;
     --user)        [ $# -ge 2 ] || die "--user needs a value"; SERVICE_USER=$2; shift 2 ;;
     --admin-user)  [ $# -ge 2 ] || die "--admin-user needs a value"; ADMIN_USER=$2; USER_SET=1; shift 2 ;;
-    --no-deps)     INSTALL_DEPS=0; LINK_IMPORT=0; shift ;;
+    --no-deps)     INSTALL_DEPS=0; shift ;;
     --with-link-import) INSTALL_DEPS=1; LINK_IMPORT=1; shift ;;
     --no-service)  NO_SERVICE=1; shift ;;
     --dry-run)     DRY_RUN=1; shift ;;
@@ -173,7 +173,7 @@ install_yt_dlp() {
   tmp=$(mktemp)
   sums=$(mktemp)
   curl -fsSL -o "$tmp" https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp
-  curl -fsSL -o "$sums" https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA256SUMS
+  curl -fsSL -o "$sums" https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS
   expected=$(awk '$2 == "yt-dlp" {print $1; exit}' "$sums")
   actual=''
   if command -v sha256sum >/dev/null 2>&1; then
@@ -191,23 +191,23 @@ install_yt_dlp() {
 
 install_native_deps() {
   [ "$INSTALL_DEPS" -eq 1 ] || return 0
-  if command -v ffmpeg >/dev/null 2>&1 && command -v yt-dlp >/dev/null 2>&1; then
-    log "ffmpeg and yt-dlp already present"
+  if command -v ffmpeg >/dev/null 2>&1 && command -v yt-dlp >/dev/null 2>&1 && command -v aria2c >/dev/null 2>&1; then
+    log "ffmpeg, aria2 and yt-dlp already present"
     return 0
   fi
-  log "Installing ffmpeg + yt-dlp for YouTube imports..."
+  log "Installing ffmpeg, aria2 + yt-dlp for link imports..."
   if command -v apt-get >/dev/null 2>&1; then
     as_root apt-get update
-    as_root apt-get install -y --no-install-recommends ffmpeg python3 curl ca-certificates
+    as_root apt-get install -y --no-install-recommends ffmpeg aria2 python3 curl ca-certificates
     install_yt_dlp
   elif command -v dnf >/dev/null 2>&1; then
-    as_root dnf install -y ffmpeg python3 curl ca-certificates || warn "ffmpeg may be unavailable in this repository"
+    as_root dnf install -y ffmpeg aria2 python3 curl ca-certificates || warn "ffmpeg may be unavailable in this repository"
     install_yt_dlp
   elif command -v yum >/dev/null 2>&1; then
-    as_root yum install -y ffmpeg python3 curl ca-certificates || warn "ffmpeg may be unavailable in this repository"
+    as_root yum install -y ffmpeg aria2 python3 curl ca-certificates || warn "ffmpeg may be unavailable in this repository"
     install_yt_dlp
   elif command -v brew >/dev/null 2>&1; then
-    brew install ffmpeg yt-dlp || warn "install ffmpeg and yt-dlp manually for YouTube imports"
+    brew install ffmpeg aria2 yt-dlp || warn "install ffmpeg, aria2 and yt-dlp manually for link imports"
   else
     warn "no supported package manager; install ffmpeg and yt-dlp manually for YouTube imports"
   fi

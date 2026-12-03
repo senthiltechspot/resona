@@ -250,6 +250,146 @@ class ServerApiIntegrationTest {
         ).execute().use { assertEquals(400, it.code) }
     }
 
+    private fun call(method: String, path: String, token: String?, body: String? = null, bytes: ByteArray? = null): Pair<Int, String> {
+        val b = Request.Builder().url("$baseUrl$path")
+        if (token != null) b.header("Authorization", "Bearer $token")
+        val reqBody = when {
+            bytes != null -> bytes.toRequestBody("application/octet-stream".toMediaType())
+            body != null -> body.toRequestBody("application/json".toMediaType())
+            else -> null
+        }
+        b.method(method, reqBody ?: if (method == "POST" || method == "PUT") ByteArray(0).toRequestBody() else null)
+        client.newCall(b.build()).execute().use { r -> return r.code to r.body?.string().orEmpty() }
+    }
+
+    @Test
+    fun `play history, analytics and thumbnail uploads work and stay per user`() {
+        store.createUser(ServerUser("u-1", "listener", ServerUser.ROLE_USER, 2L), BCrypt.hashpw("listenpass", BCrypt.gensalt()))
+        store.createUser(ServerUser("u-2", "other", ServerUser.ROLE_USER, 3L), BCrypt.hashpw("otherpass", BCrypt.gensalt()))
+        val listener = login("listener", "listenpass").second!!
+        val other = login("other", "otherpass").second!!
+        val admin = login("admin", "adminpass").second!!
+        val trackId = store.tracks().first().id
+        val tid = Json.encodeToString(kotlinx.serialization.json.JsonPrimitive.serializer(), kotlinx.serialization.json.JsonPrimitive(trackId))
+
+        // Reporting needs a session and a real track.
+        assertEquals(401, call("POST", "/api/history", null, """{"trackId":$tid,"playedMs":6000}""").first)
+        assertEquals(404, call("POST", "/api/history", listener, """{"trackId":"nope","playedMs":6000}""").first)
+        val (created, createdBody) = call("POST", "/api/history", listener, """{"trackId":$tid,"playedMs":6000,"durationMs":200000,"client":"Web"}""")
+        assertEquals(201, created)
+        val playId = Json.parseToJsonElement(createdBody).jsonObject["id"]!!.jsonPrimitive.content.toLong()
+
+        // Updates only reach the owner's play; played time never goes past the track length + slack.
+        assertEquals(200, call("POST", "/api/history", listener, """{"id":$playId,"trackId":$tid,"playedMs":9999999,"durationMs":200000,"completed":true}""").first)
+        assertEquals(404, call("POST", "/api/history", other, """{"id":$playId,"trackId":$tid,"playedMs":1}""").first)
+
+        val mine = Json.parseToJsonElement(call("GET", "/api/history", listener).second).jsonArray
+        assertEquals(1, mine.size)
+        val entry = mine[0].jsonObject
+        assertEquals("Midnight City", entry["title"]!!.jsonPrimitive.content)
+        assertEquals("260000", entry["playedMs"]!!.jsonPrimitive.content)
+        assertEquals("true", entry["completed"]!!.jsonPrimitive.content)
+        assertEquals(trackId, entry["track"]!!.jsonObject["id"]!!.jsonPrimitive.content)
+        assertEquals(0, Json.parseToJsonElement(call("GET", "/api/history", other).second).jsonArray.size)
+
+        // Analytics and the play log are admin-only.
+        assertEquals(403, call("GET", "/api/admin/analytics", listener).first)
+        assertEquals(403, call("GET", "/api/admin/history", listener).first)
+        val an = Json.parseToJsonElement(call("GET", "/api/admin/analytics?days=7", admin).second).jsonObject
+        val totals = an["totals"]!!.jsonObject
+        assertEquals("1", totals["plays"]!!.jsonPrimitive.content)
+        assertEquals("1", totals["activeUsers"]!!.jsonPrimitive.content)
+        assertEquals(7, an["perDay"]!!.jsonArray.size)
+        assertEquals(24, an["byHour"]!!.jsonArray.size)
+        assertEquals("Midnight City", an["topTracks"]!!.jsonArray[0].jsonObject["title"]!!.jsonPrimitive.content)
+        assertEquals("listener", an["topUsers"]!!.jsonArray[0].jsonObject["username"]!!.jsonPrimitive.content)
+        val filtered = Json.parseToJsonElement(call("GET", "/api/admin/analytics?userId=u-2", admin).second).jsonObject
+        assertEquals("0", filtered["totals"]!!.jsonObject["plays"]!!.jsonPrimitive.content)
+        val log = Json.parseToJsonElement(call("GET", "/api/admin/history", admin).second).jsonArray
+        assertEquals("listener", log[0].jsonObject["username"]!!.jsonPrimitive.content)
+
+        // Thumbnail uploads: anyone signed in fills a missing one, only admins replace it, images only.
+        val png = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte()) + ByteArray(64)
+        val q = "/api/thumbnails?trackId=" + java.net.URLEncoder.encode(trackId, "UTF-8")
+        assertEquals(401, call("PUT", q, null, bytes = png).first)
+        assertEquals(415, call("PUT", q, listener, bytes = "not an image".toByteArray()).first)
+        assertEquals(200, call("PUT", q, listener, bytes = png).first)
+        assertEquals(409, call("PUT", q, other, bytes = png).first)
+        assertEquals(200, call("PUT", q, admin, bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + ByteArray(64)).first)
+        assertEquals("image/jpeg", store.thumbnail(trackId)!!.mimeType)
+        assertEquals(413, call("PUT", q, admin, bytes = png + ByteArray(ServerApi.MAX_THUMBNAIL_BYTES)).first)
+
+        // Removing history: one entry, then everything; deleting a user removes their plays.
+        assertEquals(404, call("DELETE", "/api/history/$playId", other).first)
+        assertEquals(200, call("DELETE", "/api/history/$playId", listener).first)
+        call("POST", "/api/history", listener, """{"trackId":$tid,"playedMs":7000}""")
+        call("POST", "/api/history", other, """{"trackId":$tid,"playedMs":7000}""")
+        assertEquals(200, call("DELETE", "/api/history", listener).first)
+        assertEquals(0, Json.parseToJsonElement(call("GET", "/api/history", listener).second).jsonArray.size)
+        store.deleteUser("u-2")
+        assertEquals(0, store.playHistory(null, 50).size)
+    }
+
+    @Test
+    fun `edited track details survive rescans and can be restored, admin only`() {
+        store.createUser(ServerUser("u-1", "listener", ServerUser.ROLE_USER, 2L), BCrypt.hashpw("listenpass", BCrypt.gensalt()))
+        val listener = login("listener", "listenpass").second!!
+        val admin = login("admin", "adminpass").second!!
+        val trackId = store.tracks().first().id
+        val q = "/api/tracks/details?trackId=" + java.net.URLEncoder.encode(trackId, "UTF-8")
+        val edit = """{"title":"Midnight City (Live)","artistName":"M83 & Friends","albumTitle":"Live Sessions","year":2012}"""
+
+        assertEquals(401, call("PUT", q, null, edit).first)
+        assertEquals(403, call("PUT", q, listener, edit).first)
+        assertEquals(403, call("GET", q, listener).first)
+        assertEquals(404, call("PUT", "/api/tracks/details?trackId=nope", admin, edit).first)
+        assertEquals(400, call("PUT", q, admin, """{"title":"  "}""").first)
+        assertEquals(400, call("PUT", q, admin, """{"title":"x","year":99}""").first)
+        assertEquals(400, call("PUT", q, admin, """{"title":"${"x".repeat(301)}"}""").first)
+
+        val (code, body) = call("PUT", q, admin, edit)
+        assertEquals(200, code)
+        val saved = Json.parseToJsonElement(body).jsonObject
+        assertEquals("Midnight City (Live)", saved["title"]!!.jsonPrimitive.content)
+        assertEquals("true", saved["edited"]!!.jsonPrimitive.content)
+
+        fun current() = store.track(trackId)!!
+        assertEquals("M83 & Friends", current().artistName)
+        assertEquals("Live Sessions", current().albumTitle)
+        assertEquals(2012, current().year)
+        // The new artist and album exist in the library; the old ones are gone with no songs left.
+        assertTrue(store.artists().any { it.name == "M83 & Friends" })
+        assertTrue(store.artists().none { it.name == "M83" })
+
+        // A rescan reads the untouched file again but keeps the edit.
+        store.replaceAll(Scanner().scanRoots(listOf(ScanRoot.Local(mediaDir))))
+        assertEquals("Midnight City (Live)", current().title)
+        assertEquals("Live Sessions", current().albumTitle)
+        assertEquals("true", Json.parseToJsonElement(call("GET", q, admin).second).jsonObject["edited"]!!.jsonPrimitive.content)
+
+        // An empty album takes the song out of its album; an empty artist becomes "Unknown artist".
+        call("PUT", q, admin, """{"title":"Midnight City","artistName":"","albumTitle":""}""")
+        assertEquals(null, current().albumTitle?.takeIf { it.isNotEmpty() })
+        assertEquals("Unknown artist", current().artistName)
+
+        // Restoring brings back what the file says.
+        assertEquals(403, call("DELETE", q, listener).first)
+        val restored = Json.parseToJsonElement(call("DELETE", q, admin).second).jsonObject
+        assertEquals("false", restored["edited"]!!.jsonPrimitive.content)
+        assertEquals("Midnight City", current().title)
+        assertEquals("M83", current().artistName)
+        assertEquals("Hurry Up", current().albumTitle)
+        assertEquals(null, store.trackOverride(trackId))
+
+        // Artwork search/apply/preview are admin-only, and the preview only takes known sources.
+        assertEquals(403, call("GET", "/api/artwork/search?trackId=" + java.net.URLEncoder.encode(trackId, "UTF-8"), listener).first)
+        assertEquals(403, call("POST", "/api/artwork/apply", listener, """{"trackId":"x","source":"coverart","id":"x"}""").first)
+        assertEquals(404, call("GET", "/api/artwork/preview?source=http&id=" + java.net.URLEncoder.encode("http://127.0.0.1/", "UTF-8"), admin).first)
+        assertEquals(404, call("GET", "/api/artwork/preview?source=youtube&id=..%2F..%2Fetc", admin).first)
+        assertEquals(403, call("DELETE", "/api/thumbnails?trackId=" + java.net.URLEncoder.encode(trackId, "UTF-8"), listener).first)
+        assertEquals(200, call("DELETE", "/api/thumbnails?trackId=" + java.net.URLEncoder.encode(trackId, "UTF-8"), admin).first)
+    }
+
     @Test
     fun `concurrent store reads and writes do not fail with SQLITE_BUSY`() = runBlocking {
         val (code, token) = login("admin", "adminpass")

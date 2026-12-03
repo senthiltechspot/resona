@@ -9,6 +9,7 @@ import app.resona.server.auth.MediaTokens
 import app.resona.server.auth.SessionManager
 import app.resona.server.http.parseJsonObject
 import app.resona.server.http.respondJson
+import app.resona.server.http.respondJsonCached
 import app.resona.server.http.str
 import app.resona.server.lyrics.LrcLibClient
 import app.resona.server.lyrics.LocalLrcFinder
@@ -17,6 +18,7 @@ import app.resona.server.shared.LyricsRecord
 import app.resona.server.shared.ScanRoot
 import app.resona.server.shared.ServerTrack
 import app.resona.server.shared.ServerUser
+import app.resona.server.shared.ThumbnailRecord
 import app.resona.server.shared.TrackKind
 import app.resona.server.sqlite.ServerStore
 import app.resona.server.sqlite.isIntegrityConstraint
@@ -125,6 +127,12 @@ class ServerApi(
         }
     }
 
+    /** yt-dlp, ffmpeg and aria2c: found on the system or installed from the dashboard. */
+    val tools = app.resona.server.tools.ToolManager(config.dataDir)
+
+    /** Background imports from links (direct files, yt-dlp sites, magnet links). */
+    internal val linkImports by lazy { LinkImports(this, tools) }
+
     /** Where uploaded files land (shared); scanned when uploads happen. */
     val uploadsDir: File = File(config.dataDir, "uploads")
 
@@ -155,8 +163,10 @@ class ServerApi(
             adminRoutes()
             webRoutes()
             uploadRoutes()
-            importRoutes()
+            linkImports.install(this)
             AdminRoutes(this@ServerApi).install(this)
+            HistoryRoutes(this@ServerApi).install(this)
+            TrackEditRoutes(this@ServerApi).install(this)
         }
     }
 
@@ -202,8 +212,13 @@ class ServerApi(
             val user = call.authenticated() ?: run {
                 call.respondJson(HttpStatusCode.Unauthorized, errorJson("Authentication required")); return@get
             }
-            val issued = mediaTokens.issue(user.id, call.currentSessionHash()!!)
-            call.respondJson(HttpStatusCode.OK, jsonOf("token" to issued.token, "expiresAtMs" to issued.expiresAtMs))
+            val sessionHash = call.currentSessionHash()!!
+            // Players keep their media token across page loads so artwork URLs (and the browser's
+            // image cache) stay the same; hand it back while it is still good for an hour or more.
+            val current = call.request.queryParameters["current"]?.takeIf { it.isNotEmpty() }
+            val kept = current?.let { c -> mediaTokens.resolve(c)?.takeIf { it.sessionHash == sessionHash && it.userId == user.id && it.expiresAtMs - System.currentTimeMillis() > 3_600_000 }?.let { c to it.expiresAtMs } }
+            val (tokenOut, expires) = kept ?: mediaTokens.issue(user.id, sessionHash).let { it.token to it.expiresAtMs }
+            call.respondJson(HttpStatusCode.OK, jsonOf("token" to tokenOut, "expiresAtMs" to expires))
         }
         post("/api/auth/logout") {
             val hash = call.currentSessionHash()
@@ -265,17 +280,17 @@ class ServerApi(
     private fun Route.libraryRoutes() {
         get("/api/library/albums") {
             if (call.authenticated() == null) { call.respondJson(HttpStatusCode.Unauthorized, errorJson("Authentication required")); return@get }
-            call.respondJson(HttpStatusCode.OK, store.albums().map { it.toJson() })
+            call.respondJsonCached(store.albums().map { it.toJson() })
         }
         get("/api/library/artists") {
             if (call.authenticated() == null) { call.respondJson(HttpStatusCode.Unauthorized, errorJson("Authentication required")); return@get }
-            call.respondJson(HttpStatusCode.OK, store.artists().map { it.toJson() })
+            call.respondJsonCached(store.artists().map { it.toJson() })
         }
         get("/api/library/albums/{id}/tracks") {
             if (call.authenticated() == null) { call.respondJson(HttpStatusCode.Unauthorized, errorJson("Authentication required")); return@get }
             val id = call.parameters.getAll("id")?.firstOrNull().orEmpty()
             if (id.isEmpty()) { call.respondJson(HttpStatusCode.BadRequest, errorJson("Missing album id")); return@get }
-            call.respondJson(HttpStatusCode.OK, store.tracksForAlbum(id).withLyricsFlags())
+            call.respondJson(HttpStatusCode.OK, withLyricsFlags(store.albumListing(id)))
         }
         // Query-param variants: album/artist ids contain `|`, `:` and spaces, which are fragile in
         // path segments for browser clients. The web app uses these.
@@ -283,41 +298,45 @@ class ServerApi(
             if (call.authenticated() == null) { call.respondJson(HttpStatusCode.Unauthorized, errorJson("Authentication required")); return@get }
             val id = call.parameters.getAll("albumId")?.firstOrNull().orEmpty()
             if (id.isEmpty()) { call.respondJson(HttpStatusCode.BadRequest, errorJson("Missing albumId")); return@get }
-            call.respondJson(HttpStatusCode.OK, store.tracksForAlbum(id).withLyricsFlags())
+            call.respondJson(HttpStatusCode.OK, withLyricsFlags(store.albumListing(id)))
         }
         get("/api/library/artist-tracks") {
             if (call.authenticated() == null) { call.respondJson(HttpStatusCode.Unauthorized, errorJson("Authentication required")); return@get }
             val id = call.parameters.getAll("artistId")?.firstOrNull().orEmpty()
             if (id.isEmpty()) { call.respondJson(HttpStatusCode.BadRequest, errorJson("Missing artistId")); return@get }
-            call.respondJson(HttpStatusCode.OK, store.tracksForArtist(id).withLyricsFlags())
+            call.respondJson(HttpStatusCode.OK, withLyricsFlags(store.artistListing(id)))
         }
         get("/api/library/album-cover") {
             if (call.authenticatedForMedia() == null) { call.respondJson(HttpStatusCode.Unauthorized, errorJson("Authentication required")); return@get }
             val id = call.parameters.getAll("albumId")?.firstOrNull().orEmpty()
             val cover = if (id.isEmpty()) null else store.albumThumbnail(id)
             if (cover == null) { call.respondJson(HttpStatusCode.NotFound, errorJson("No cover")); return@get }
-            call.respondBytes(cover.blob, ContentType.parse(cover.mimeType))
+            call.respondArtwork(cover.blob, cover.mimeType, cover.trackId)
         }
         get("/api/library/tracks") {
             if (call.authenticated() == null) { call.respondJson(HttpStatusCode.Unauthorized, errorJson("Authentication required")); return@get }
-            call.respondJson(HttpStatusCode.OK, store.tracks().withLyricsFlags())
+            call.respondJsonCached(withLyricsFlags(store.trackListing()))
         }
         get("/api/library/search") {
             if (call.authenticated() == null) { call.respondJson(HttpStatusCode.Unauthorized, errorJson("Authentication required")); return@get }
             val q = call.parameters.getAll("q")?.firstOrNull()?.trim().orEmpty()
             if (q.isEmpty()) { call.respondJson(HttpStatusCode.BadRequest, errorJson("Missing 'q' parameter")); return@get }
-            call.respondJson(HttpStatusCode.OK, store.search(q).withLyricsFlags())
+            call.respondJson(HttpStatusCode.OK, withLyricsFlags(store.searchListing(q)))
         }
     }
 
     /** Track JSON plus `lyrics`: `synced`, `plain` or `none`, so players can show it without extra calls. */
-    private fun List<ServerTrack>.withLyricsFlags(): List<JsonObject> {
+    private fun withLyricsFlags(listed: List<ServerStore.Listed>): List<JsonObject> {
         val status = store.lyricsStatus()
-        return map { t ->
+        val subtitleDirs = HashMap<String, Int>()
+        return listed.map { (t, artVersion) ->
             val flag = when (status[t.id]) { true -> "synced"; false -> "plain"; null -> "none" }
             val isVideo = t.mimeType?.startsWith("video/") == true
-            val subs = if (isVideo && t.kind == TrackKind.LOCAL) runCatching { Subtitles.find(t.path).size }.getOrDefault(0) else 0
-            JsonObject(t.toJson() + ("lyrics" to JsonPrimitive(flag)) + ("subtitles" to JsonPrimitive(subs)))
+            val subs = if (isVideo && t.kind == TrackKind.LOCAL) subtitleDirs.getOrPut(t.path) { runCatching { Subtitles.find(t.path).size }.getOrDefault(0) } else 0
+            JsonObject(t.toJson() + mapOf(
+                "lyrics" to JsonPrimitive(flag), "subtitles" to JsonPrimitive(subs),
+                "hasArtwork" to JsonPrimitive(artVersion != null), "artVersion" to (artVersion?.let { JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull),
+            ))
         }
     }
 
@@ -436,7 +455,35 @@ class ServerApi(
             val thumb = store.thumbnail(trackId) ?: run {
                 call.respondJson(HttpStatusCode.NotFound, errorJson("No thumbnail")); return@get
             }
-            call.respondBytes(thumb.blob, ContentType.parse(thumb.mimeType))
+            call.respondArtwork(thumb.blob, thumb.mimeType, trackId)
+        }
+
+        // A player that found no thumbnail captures a frame from the video and uploads it (JPEG or
+        // PNG, at most 2 MB). Any signed-in user may fill a missing one; only admins may replace one.
+        put("/api/thumbnails") {
+            val user = call.authenticated() ?: run { call.respondJson(HttpStatusCode.Unauthorized, errorJson("Authentication required")); return@put }
+            val track = store.track(call.parameters["trackId"]?.trim().orEmpty())
+                ?: run { call.respondJson(HttpStatusCode.NotFound, errorJson("Track not found")); return@put }
+            if (store.thumbnail(track.id) != null && user.role != ServerUser.ROLE_ADMIN) {
+                call.respondJson(HttpStatusCode.Conflict, errorJson("This track already has a thumbnail")); return@put
+            }
+            val channel = call.receiveChannel()
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(32 * 1024)
+            while (true) {
+                val n = channel.readAvailable(buf, 0, buf.size)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                if (out.size() > MAX_THUMBNAIL_BYTES) { call.respondJson(HttpStatusCode.PayloadTooLarge, errorJson("Thumbnail too large (max 2 MB)")); return@put }
+            }
+            val bytes = out.toByteArray()
+            val mime = when {
+                bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> "image/jpeg"
+                bytes.size > 8 && bytes[0] == 0x89.toByte() && bytes[1] == 'P'.code.toByte() && bytes[2] == 'N'.code.toByte() -> "image/png"
+                else -> null
+            } ?: run { call.respondJson(HttpStatusCode.UnsupportedMediaType, errorJson("Send a JPEG or PNG image")); return@put }
+            withContext(Dispatchers.IO) { store.setThumbnail(ThumbnailRecord(track.id, bytes, mime)) }
+            call.respondJson(HttpStatusCode.OK, jsonOf("trackId" to track.id, "bytes" to bytes.size))
         }
     }
 
@@ -604,7 +651,16 @@ class ServerApi(
             "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; " +
                 "script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
         )
-        if (safe.endsWith(".html")) response.headers.append(HttpHeaders.CacheControl, "no-store")
+        if (safe.endsWith(".html")) {
+            response.headers.append(HttpHeaders.CacheControl, "no-store")
+        } else {
+            // Revalidate every time so an upgraded server never runs with stale scripts; unchanged
+            // files answer 304 without a body.
+            val etag = "\"" + java.util.zip.CRC32().apply { update(bytes) }.value.toString(16) + "-" + bytes.size + "\""
+            response.headers.append(HttpHeaders.CacheControl, "no-cache")
+            response.headers.append(HttpHeaders.ETag, etag)
+            if (request.headers[HttpHeaders.IfNoneMatch] == etag) { respond(HttpStatusCode.NotModified); return }
+        }
         respondBytes(bytes, contentTypeFor(safe))
     }
 
@@ -688,141 +744,23 @@ class ServerApi(
 
     private class UploadTooLargeException(val maxMb: Long) : RuntimeException()
 
-    // --- youtube import ----------------------------------------------------------------------------------
+    // --- artwork -------------------------------------------------------------------------------------
 
-    sealed interface ImportResult {
-        data class Imported(val file: String, val trackCount: Int) : ImportResult
-        data class Error(val message: String) : ImportResult
-    }
-
-    private fun Route.importRoutes() {
-        post("/api/tracks/import") {
-            val importer = call.authenticated() ?: run { call.respondJson(HttpStatusCode.Unauthorized, errorJson("Authentication required")); return@post }
-            if (!config.enableLinkImport) {
-                call.respondJson(HttpStatusCode.Forbidden, errorJson("Link import is turned off on this server. Start it with --enable-link-import (RESONA_ENABLE_LINK_IMPORT=1) to allow it."))
-                return@post
-            }
-            val url = call.parameters.getAll("url")?.firstOrNull()?.trim().orEmpty()
-            val invalidReason = validateImportUrl(url)
-            if (invalidReason != null) {
-                call.respondJson(HttpStatusCode.BadRequest, errorJson(invalidReason)); return@post
-            }
-            val format = call.parameters.getAll("format")?.firstOrNull()?.lowercase()
-                ?.takeIf { it == "audio" || it == "video" || it == "both" } ?: "audio"
-            val result = withContext(Dispatchers.IO) { importFromYouTube(url, format) }
-            when (result) {
-                is ImportResult.Imported -> activity.record("library", "Imported “${result.file}” from a link", importer.username)
-                is ImportResult.Error -> activity.record("library", "Import from a link failed", importer.username, level = "warn")
-            }
-            call.respondJson(HttpStatusCode.OK, when (result) {
-                is ImportResult.Imported -> jsonOf("status" to "imported", "file" to result.file, "trackCount" to result.trackCount)
-                is ImportResult.Error -> jsonOf("status" to "error", "message" to result.message)
-            })
-        }
-    }
-
-    private fun validateImportUrl(raw: String): String? {
-        if (raw.isEmpty()) return "Missing url"
-        if (raw.startsWith("-")) return "Invalid url"
-        val uri = runCatching { URI(raw) }.getOrNull() ?: return "Malformed url"
-        val scheme = uri.scheme?.lowercase()
-        if (scheme != "http" && scheme != "https") return "Only http(s) URLs are allowed"
-        val host = uri.host?.takeIf { it.isNotBlank() } ?: return "Missing url host"
-        val addr = runCatching { InetAddress.getByName(host) }.getOrNull()
-        if (addr != null && (addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress || addr.isAnyLocalAddress)) {
-            return "Private or local network URLs are not allowed"
-        }
-        return null
-    }
+    private val artworkCache = app.resona.server.media.ArtworkSizes()
 
     /**
-     * Downloads a YouTube URL with `yt-dlp` into `uploads/youtube/`, scans it and upserts it into the
-     * library. `format=audio` extracts MP3 (with embedded cover art), `format=video` merges an MP4,
-     * `format=both` downloads both and adds two tracks. External requirement: `yt-dlp` (and
-     * `ffmpeg` for extraction/muxing) on PATH, or `RESONA_YTDLP_PATH`. Timeout:
-     * `RESONA_YTDLP_TIMEOUT_SECONDS` (default 900).
+     * Artwork with cache headers. Players ask for `?size=` (in px) and get a small JPEG, made once and
+     * kept in memory; with `?v=<artVersion>` in the URL the image can be cached for a long time.
      */
-    private fun importFromYouTube(url: String, format: String): ImportResult {
-        val outDir = File(uploadsDir, "youtube").apply { mkdirs() }
-        val formats = when (format) {
-            "video" -> listOf("video")
-            "both" -> listOf("audio", "video")
-            else -> listOf("audio")
-        }
-        val files = mutableListOf<File>()
-        for (kind in formats) {
-            when (val outcome = downloadFromYouTube(url, kind, outDir)) {
-                is DownloadOutcome.Success -> files += outcome.file
-                is DownloadOutcome.Failure -> return ImportResult.Error(
-                    if (files.isEmpty()) outcome.message
-                    else "${outcome.message}; imported ${files.joinToString { it.name }}",
-                )
-            }
-        }
-        val tracks = files.flatMap { scanner.scanRoot(ScanRoot.Local(it)) }.distinctBy { it.id }
-        store.upsertTracks(tracks)
-        if (tracks.isNotEmpty()) application.launch { enrich(tracks) }
-        return ImportResult.Imported(files.joinToString(", ") { it.name }, tracks.size)
-    }
-
-    private sealed interface DownloadOutcome {
-        data class Success(val file: File) : DownloadOutcome
-        data class Failure(val message: String) : DownloadOutcome
-    }
-
-    private fun downloadFromYouTube(url: String, format: String, outDir: File): DownloadOutcome {
-        val ytdlp = System.getenv("RESONA_YTDLP_PATH")?.takeIf { it.isNotBlank() } ?: "yt-dlp"
-        val audioExtensions = setOf("mp3", "m4a", "opus", "flac", "wav", "ogg")
-        val videoExtensions = setOf("mp4", "webm", "mkv")
-        val extensions = if (format == "audio") audioExtensions else videoExtensions
-        val before = outDir.listFiles()?.associate { it.name to it.lastModified() } ?: emptyMap()
-
-        val command = mutableListOf(ytdlp, "--no-playlist", "--no-progress", "--newline")
-        if (format == "audio") {
-            command += listOf(
-                "-f", "bestaudio/best", "-x", "--audio-format", "mp3", "--audio-quality", "0",
-                "--embed-thumbnail", "--embed-metadata",
-            )
-        } else {
-            command += listOf(
-                "-f", "bv*+ba/b", "--merge-output-format", "mp4",
-                "--embed-thumbnail", "--embed-metadata",
-            )
-        }
-        // `--` terminates option parsing so a crafted URL can never act as a yt-dlp flag.
-        command += listOf("-o", outDir.absolutePath + "/%(title)s.%(ext)s", "--", url)
-
-        val outputLog = File(outDir, ".last-import.log")
-        val proc = try {
-            ProcessBuilder(command)
-                .redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.to(outputLog))
-                .start()
-        } catch (t: Throwable) {
-            return DownloadOutcome.Failure(
-                "yt-dlp not found or failed to start: ${t.message}. Install it (brew install yt-dlp, " +
-                    "pip install yt-dlp) or set RESONA_YTDLP_PATH to the binary.",
-            )
-        }
-        val timeoutSeconds = System.getenv("RESONA_YTDLP_TIMEOUT_SECONDS")?.toLongOrNull()?.takeIf { it > 0 } ?: 900
-        val done = try { proc.waitFor(timeoutSeconds, TimeUnit.SECONDS) } catch (_: Throwable) { false }
-        if (!done) {
-            proc.destroyForcibly()
-            return DownloadOutcome.Failure("yt-dlp timed out after $timeoutSeconds seconds")
-        }
-        val exitCode = runCatching { proc.exitValue() }.getOrNull() ?: -1
-        if (exitCode != 0) {
-            val detail = runCatching {
-                outputLog.readLines().filter { it.isNotBlank() }.takeLast(3).joinToString(" | ")
-            }.getOrNull().orEmpty()
-            return DownloadOutcome.Failure("yt-dlp exited with code $exitCode" + if (detail.isEmpty()) "" else ": $detail")
-        }
-        val produced = outDir.listFiles()?.filter { it.isFile && it.extension.lowercase() in extensions }
-            ?: return DownloadOutcome.Failure("yt-dlp produced no playable file (is ffmpeg installed?)")
-        val file = produced.filter { before[it.name] != it.lastModified() }.maxByOrNull { it.lastModified() }
-            ?: produced.maxByOrNull { it.lastModified() }
-            ?: return DownloadOutcome.Failure("yt-dlp produced no playable file (is ffmpeg installed?)")
-        return DownloadOutcome.Success(file)
+    private suspend fun ApplicationCall.respondArtwork(blob: ByteArray, mime: String, key: String) {
+        val size = request.queryParameters["size"]?.toIntOrNull()?.coerceIn(64, 1200)
+        val versioned = request.queryParameters["v"] != null
+        val (bytes, type) = if (size != null) withContext(Dispatchers.Default) { artworkCache.resized(key, blob, mime, size) } else blob to mime
+        val etag = "\"" + blob.size.toString(16) + "-" + (size ?: 0) + "\""
+        response.headers.append(HttpHeaders.CacheControl, if (versioned) "private, max-age=2592000, immutable" else "private, max-age=300")
+        response.headers.append(HttpHeaders.ETag, etag)
+        if (request.headers[HttpHeaders.IfNoneMatch] == etag) { respond(HttpStatusCode.NotModified); return }
+        respondBytes(bytes, ContentType.parse(type))
     }
 
     // --- auth helpers --------------------------------------------------------------------------------
@@ -873,6 +811,7 @@ class ServerApi(
     internal companion object {
         /** Server version shown on the dashboard (jar manifest, else `dev`). */
         val VERSION: String = ServerApi::class.java.`package`?.implementationVersion ?: "dev"
+        const val MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024
         const val MIN_PASSWORD_LENGTH = 8
         val SESSION_IDLE_MS: Long = TimeUnit.DAYS.toMillis(7)
         val SESSION_MAX_AGE_MS: Long = TimeUnit.DAYS.toMillis(30)

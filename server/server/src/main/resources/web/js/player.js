@@ -48,6 +48,27 @@ const Player = (() => {
     s.list = [track]; s.order = [0]; s.pos = 0;
     load(track, !!autoplay);
   }
+  /**
+   * Swaps what's playing for another version of it (the song ↔ its music video), keeping the
+   * position and whether it was playing. The queue keeps going from the new version.
+   */
+  function switchTo(track) {
+    if (!s.current || !track || track.id === s.current.id) return;
+    const from = media();
+    const at = from.currentTime || 0;
+    const playing = !from.paused;
+    s.switchedAt = Date.now();
+    const i = s.order[s.pos];
+    if (i !== undefined) s.list[i] = track; else { s.list = [track]; s.order = [0]; s.pos = 0; }
+    load(track, false);
+    const m = media();
+    const resume = () => {
+      const d = isFinite(m.duration) && m.duration > 0 ? m.duration : at + 1;
+      try { m.currentTime = Math.min(at, Math.max(0, d - 0.5)); } catch (e) { /* not seekable yet */ }
+      if (playing) m.play().catch(() => {});
+    };
+    if (m.readyState >= 1) resume(); else m.addEventListener('loadedmetadata', resume, { once: true });
+  }
   function upcoming() { return s.order.slice(s.pos + 1).map((i) => s.list[i]); }
   function jumpTo(offset) {
     const p = s.pos + offset;
@@ -155,6 +176,16 @@ const Player = (() => {
     if (s.lyricsFor !== track.id) return;
     s.lyricsLoading = false;
     if (res.ok && res.data) s.lyrics = { synced: res.data.synced || '', plain: res.data.plain || '' };
+    // A music video without lyrics borrows its song's (and the other way round).
+    if (!s.lyrics.synced.trim() && !s.lyrics.plain.trim()) {
+      const v = Library.versionsOf(track);
+      const other = R.isVideo(track) ? v.music : v.video;
+      if (other && (other.lyrics || 'none') !== 'none') {
+        const alt = await R.get('/api/lyrics?trackId=' + encodeURIComponent(other.id));
+        if (s.lyricsFor !== track.id) return;
+        if (alt.ok && alt.data) s.lyrics = { synced: alt.data.synced || '', plain: alt.data.plain || '', from: other.id };
+      }
+    }
     s.lines = parseLrc(s.lyrics.synced);
     emit('lyrics', { loading: false });
   }
@@ -177,7 +208,7 @@ const Player = (() => {
     const t = s.current;
     const artBtn = $('npArtBtn');
     R.clear(artBtn);
-    if (t) artBtn.append(R.artwork(t.title, R.artUrl(t)));
+    if (t) artBtn.append(R.trackArt(t));
     $('npTitle').textContent = t ? t.title : 'Nothing playing';
     $('npArtist').textContent = t ? [t.artistName, t.albumTitle].filter(Boolean).join(' · ') : 'Pick something to start';
     $('videoBtn').classList.toggle('hidden', !(t && R.isVideo(t)));
@@ -213,7 +244,7 @@ const Player = (() => {
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title, artist: track.artistName || '', album: track.albumTitle || '',
-        artwork: [{ src: R.artUrl(track), sizes: '512x512' }],
+        artwork: [{ src: R.artUrl(track, 512), sizes: '512x512', type: 'image/jpeg' }],
       });
     } catch (e) { /* older browsers */ }
   }
@@ -235,20 +266,18 @@ const Player = (() => {
       return;
     }
     const isVid = R.isVideo(t);
-    // Videos have their own full player page.
+    // Videos have their own full player page (unless listening to one as music).
     if (isVid && (tab === 'video' || !tab)) { location.replace('#/video/' + encodeURIComponent(t.id)); return; }
     const active = tab || 'lyrics';
-    Library.setTint(active === 'lyrics' ? 'var(--hero)' : null);
-    const tabs = R.el('div', 'seg', [
-      R.el('a', active === 'lyrics' ? 'active' : '', 'Lyrics', { href: '#/now-playing/lyrics' }),
-      R.el('a', active === 'queue' ? 'active' : '', 'Queue', { href: '#/now-playing/queue' }),
-      isVid ? R.el('a', '', 'Video', { href: '#/video/' + encodeURIComponent(t.id) }) : null,
-    ]);
-    const row = R.el('div', 'np-tabs-row', [tabs, R.el('span', 'spacer'), R.el('a', 'btn ghost small', [R.icon('edit', 'sm'), 'Edit lyrics'], { href: '#/lyrics/' + encodeURIComponent(t.id) })]);
+    Library.setTint(active === 'lyrics' || active === 'music' ? 'var(--hero)' : null);
+    const queueTab = R.el('a', 'mode-btn' + (active === 'queue' ? ' active' : ''), [R.icon('queue', 'sm'), 'Queue'], { href: '#/now-playing/queue' });
+    const modes = Library.modeSwitch(active === 'queue' ? null : active);
+    modes.append(queueTab);
+    const row = R.el('div', 'np-tabs-row', [modes, R.el('span', 'spacer'), R.el('a', 'btn ghost small', [R.icon('edit', 'sm'), 'Edit lyrics'], { href: '#/lyrics/' + encodeURIComponent(s.lyrics.from || t.id) })]);
     const body = R.el('div');
     const mainCol = R.el('div', 'np-main', [row, body]);
     const side = R.el('aside', 'np-side', [
-      R.artwork(t.title, R.artUrl(t), null, { eager: true }),
+      R.trackArt(t, null, { eager: true }),
       R.el('div', null, [R.el('div', 'np-side-title', t.title), R.el('div', 'muted', [R.el('a', null, t.artistName, { href: '#/artist/' + encodeURIComponent(t.artistId), style: { color: 'inherit' } }), t.albumTitle ? ' · ' : '', t.albumId ? R.el('a', null, t.albumTitle, { href: '#/album/' + encodeURIComponent(t.albumId), style: { color: 'inherit' } }) : ''])]),
       nextUpCard(),
       R.el('div', 'np-card', [R.el('strong', null, 'About this file'), R.el('span', null, [R.formatOf(t), R.fmtTime(t.durationMs), R.fmtBytes(t.sizeBytes)].join(' · ')), t.addedAtMs ? R.el('span', null, 'Added ' + R.fmtDate(t.addedAtMs)) : null]),
@@ -256,6 +285,7 @@ const Player = (() => {
     v.append(R.el('div', 'np-view', [mainCol, side]));
 
     if (active === 'queue') renderQueue(body);
+    else if (active === 'music') renderMusicPane(body, t);
     else if (active === 'video' && isVid) {
       const box = R.el('div', 'video-box');
       video.classList.remove('hidden');
@@ -268,11 +298,33 @@ const Player = (() => {
     npCleanup.push(on('track', () => renderNowPlaying(tab)));
     npCleanup.push(on('queue', () => { const card = side.querySelector('.np-card.next'); if (card) card.replaceWith(nextUpCard()); }));
   }
+  /** Listening view: big artwork and the current lyric line. */
+  function renderMusicPane(body, t) {
+    const line = R.el('p', 'np-music-line');
+    // A song without artwork shows its music video's thumbnail.
+    const pair = Library.versionsOf(t);
+    const artOf = t.hasArtwork === false && pair.video && pair.video.hasArtwork ? pair.video : t;
+    const pane = R.el('div', 'np-music', [
+      R.trackArt(artOf, 'np-music-art', { eager: true }),
+      R.el('div', 'np-music-text', [R.el('h2', null, t.title), R.el('p', 'muted', t.artistName + (t.albumTitle ? ' · ' + t.albumTitle : ''))]),
+      line,
+      R.isVideo(t) ? R.el('p', 'muted np-music-note', 'Playing the video’s sound. Switch to Video to watch it.') : null,
+    ]);
+    body.append(pane);
+    const tick = () => {
+      if (!s.lines.length) { line.textContent = ''; return; }
+      const i = activeLine(s.lines, positionMs());
+      const text = i >= 0 ? s.lines[i].text || '♪' : '';
+      if (line.textContent !== text) { line.textContent = text; line.classList.remove('in'); void line.offsetWidth; line.classList.add('in'); }
+    };
+    npCleanup.push(on('time', tick), on('lyrics', tick));
+    tick();
+  }
   function nextUpCard() {
     const up = upcoming().slice(0, 3);
     const card = R.el('div', 'np-card next', [R.el('div', null, [R.el('strong', null, 'Next in queue'), ' ', R.el('a', null, 'Open queue', { href: '#/now-playing/queue', style: { float: 'right', color: 'var(--muted)' } })])]);
     if (!up.length) card.append(R.el('span', null, s.repeat === 'all' ? 'The queue starts over.' : 'Nothing after this.'));
-    up.forEach((t, i) => card.append(R.el('div', 'queue-row', [R.artwork(t.title, R.artUrl(t)), R.el('div', 'ellipsis', [R.el('div', 'q-title ellipsis', t.title), R.el('div', 'q-sub ellipsis', t.artistName)])], { onclick: () => jumpTo(i + 1) })));
+    up.forEach((t, i) => card.append(R.el('div', 'queue-row', [R.trackArt(t), R.el('div', 'ellipsis', [R.el('div', 'q-title ellipsis', t.title), R.el('div', 'q-sub ellipsis', t.artistName)])], { onclick: () => jumpTo(i + 1) })));
     return card;
   }
   function renderQueue(body) {
@@ -291,7 +343,7 @@ const Player = (() => {
   }
   function queueRow(t, offset, isCurrent) {
     const row = R.el('div', 'queue-row' + (isCurrent ? ' current' : ''), [
-      R.artwork(t.title, R.artUrl(t)),
+      R.trackArt(t),
       R.el('div', 'ellipsis', [R.el('div', 'q-title ellipsis', t.title), R.el('div', 'q-sub ellipsis', t.artistName)]),
       R.el('span', 'spacer'),
       R.el('span', 'muted tabular', R.fmtTime(t.durationMs)),
@@ -392,6 +444,6 @@ const Player = (() => {
   return {
     wire, playList, cue, toggle, next, prev, seekTo, current, isPlaying, positionMs, durationMs,
     on, parseLrc, activeLine, setLyrics, lyrics: () => s.lyrics, renderNowPlaying, leaveNowPlaying, media,
-    upcoming, jumpTo, setAutoAdvance: (fn) => { s.autoAdvance = fn; },
+    upcoming, jumpTo, switchTo, justSwitched: () => Date.now() - (s.switchedAt || 0) < 4000, setAutoAdvance: (fn) => { s.autoAdvance = fn; },
   };
 })();

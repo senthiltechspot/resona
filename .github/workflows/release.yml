@@ -197,7 +197,9 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: img
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-      - name: Server image (amd64 + arm64)
+      # The default image bundles ffmpeg, aria2 and yt-dlp; "-link-import" stays as an alias of it
+      # for older compose files.
+      - name: Server image with media tools (amd64 + arm64)
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -205,17 +207,18 @@ jobs:
           push: true
           tags: |
             ${{ steps.img.outputs.name }}:${{ needs.version.outputs.version }}
+            ${{ steps.img.outputs.name }}:${{ needs.version.outputs.version }}-link-import
             ${{ steps.img.outputs.name }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Image with link import (yt-dlp + ffmpeg)
+      - name: Slim image (no ffmpeg / yt-dlp / aria2)
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: WITH_LINK_IMPORT=true
-          tags: ${{ steps.img.outputs.name }}:${{ needs.version.outputs.version }}-link-import
+          build-args: WITH_TOOLS=false
+          tags: ${{ steps.img.outputs.name }}:${{ needs.version.outputs.version }}-slim
           cache-from: type=gha
 
   publish:

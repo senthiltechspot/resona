@@ -16,6 +16,9 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.put
+import app.resona.server.tools.ToolManager
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -174,7 +177,58 @@ internal class AdminRoutes(private val api: ServerApi) {
             val limit = call.parameters["limit"]?.toIntOrNull() ?: 50
             call.respondJson(HttpStatusCode.OK, JsonArray(api.activity.recent(limit).map { activityJson(it) }))
         }
+
+        // --- tools and settings ---------------------------------------------------------------------
+
+        get("/api/admin/tools") {
+            call.requireAdmin() ?: return@get
+            val fresh = call.parameters["fresh"] == "1"
+            val list = withContext(Dispatchers.IO) { api.tools.statuses(fresh) }
+            call.respondJson(HttpStatusCode.OK, JsonArray(list.map { toolJson(it) }))
+        }
+
+        // Installs (or updates) yt-dlp / ffmpeg in the data folder; runs in the background.
+        post("/api/admin/tools/{id}/install") {
+            val admin = call.requireAdmin() ?: return@post
+            val tool = ToolManager.Tool.of(call.parameters["id"].orEmpty())
+                ?: run { call.respondJson(HttpStatusCode.NotFound, errorJson("Unknown tool")); return@post }
+            if (api.tools.isInstalling(tool)) { call.respondJson(HttpStatusCode.Conflict, errorJson("Already installing")); return@post }
+            val wasAvailable = api.tools.status(tool).available
+            api.application.launch {
+                runCatching { api.tools.install(tool) }.fold(
+                    onSuccess = { v -> api.activity.record("settings", (if (wasAvailable) "Updated " else "Installed ") + "${tool.id} $v", admin.username) },
+                    onFailure = { t -> api.activity.record("settings", "Couldn’t install ${tool.id}: ${t.message}", admin.username, level = "error") },
+                )
+            }
+            call.respondJson(HttpStatusCode.Accepted, toolJson(api.tools.status(tool)))
+        }
+
+        get("/api/admin/settings") {
+            call.requireAdmin() ?: return@get
+            call.respondJson(HttpStatusCode.OK, settingsJson())
+        }
+
+        put("/api/admin/settings") {
+            val admin = call.requireAdmin() ?: return@put
+            val obj = parseJsonObject(runCatching { call.receiveText() }.getOrNull().orEmpty())
+                ?: run { call.respondJson(HttpStatusCode.BadRequest, errorJson("Expected a JSON object")); return@put }
+            obj["linkImport"]?.jsonPrimitive?.booleanOrNull?.let { on ->
+                withContext(Dispatchers.IO) { api.store.setSetting(LinkImports.SETTING_ENABLED, if (on) "true" else null) }
+                api.activity.record("settings", "Link import turned " + (if (on) "on" else "off"), admin.username)
+            }
+            call.respondJson(HttpStatusCode.OK, settingsJson())
+        }
     }
+
+    private fun settingsJson() = jsonOf(
+        "linkImport" to api.linkImports.enabled,
+        "linkImportLockedOn" to api.config.enableLinkImport,
+    )
+
+    private fun toolJson(s: ToolManager.Status) = jsonOf(
+        "id" to s.tool.id, "available" to s.available, "version" to s.version, "source" to s.source,
+        "installable" to s.installable, "installing" to api.tools.isInstalling(s.tool), "hint" to s.hint,
+    )
 
     // --- helpers ---------------------------------------------------------------------------------
 
@@ -266,9 +320,10 @@ internal class AdminRoutes(private val api: ServerApi) {
                 "host" to api.config.host,
                 "port" to api.config.port,
                 "dataDir" to api.config.dataDir.absolutePath,
-                "ytDlp" to toolAvailable("yt-dlp", System.getenv("RESONA_YTDLP_PATH")?.takeIf { it.isNotBlank() } ?: "yt-dlp"),
-                "ffmpeg" to toolAvailable("ffmpeg", "ffmpeg", "-version"),
-                "linkImport" to api.config.enableLinkImport,
+                "ytDlp" to api.tools.status(ToolManager.Tool.YT_DLP).available,
+                "ffmpeg" to api.tools.status(ToolManager.Tool.FFMPEG).available,
+                "aria2c" to api.tools.status(ToolManager.Tool.ARIA2C).available,
+                "linkImport" to api.linkImports.enabled,
                 "lookups" to JsonArray(listOf(JsonPrimitive("MusicBrainz"), JsonPrimitive("Cover Art Archive"), JsonPrimitive("LrcLib"))),
             ),
             "library" to jsonOf(
@@ -312,6 +367,7 @@ internal class AdminRoutes(private val api: ServerApi) {
         "addedAtMs" to t.addedAtMs,
         "lyrics" to when { t.hasSyncedLyrics -> "synced"; t.hasLyrics -> "plain"; else -> "none" },
         "hasArtwork" to t.hasArtwork,
+        "artVersion" to t.artVersion,
         "isVideo" to t.isVideo,
     )
 
@@ -333,20 +389,6 @@ internal class AdminRoutes(private val api: ServerApi) {
         URI(u.scheme, null, u.host, u.port, u.path, null, null).toString()
     }.getOrDefault("WebDAV")
 
-    private val toolCache = mutableMapOf<String, Pair<Long, Boolean>>()
-
-    /** Whether an external tool runs (`<cmd> --version`); cached for five minutes. */
-    private fun toolAvailable(key: String, command: String, versionFlag: String = "--version"): Boolean = synchronized(toolCache) {
-        val now = System.currentTimeMillis()
-        toolCache[key]?.let { (at, ok) -> if (now - at < TimeUnit.MINUTES.toMillis(5)) return ok }
-        val ok = runCatching {
-            val proc = ProcessBuilder(command, versionFlag).redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
-            proc.waitFor(3, TimeUnit.SECONDS) && proc.exitValue() == 0
-        }.getOrDefault(false)
-        toolCache[key] = now to ok
-        ok
-    }
 
     private companion object {
         const val JOB_LYRICS = "lyrics"

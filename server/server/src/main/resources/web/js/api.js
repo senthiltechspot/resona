@@ -11,15 +11,64 @@ const RESONA = (() => {
   };
   const token = () => store.get(TOKEN_KEY) || '';
   const user = () => { try { return JSON.parse(store.get(USER_KEY) || 'null'); } catch (e) { return null; } };
-  function setSession(t, u) { store.set(TOKEN_KEY, t); store.set(USER_KEY, JSON.stringify(u || null)); }
-  function clearSession() { store.del(TOKEN_KEY); store.del(USER_KEY); media = ''; clearInterval(mediaTimer); }
+  const MEDIA_KEY = 'resona.media';
+  function setSession(t, u) { store.set(TOKEN_KEY, t); store.set(USER_KEY, JSON.stringify(u || null)); store.del(MEDIA_KEY); }
+  function clearSession() { store.del(TOKEN_KEY); store.del(USER_KEY); store.del(MEDIA_KEY); media = ''; clearInterval(mediaTimer); snapshot.clear(); }
   async function signOut() {
     if (token()) await request('POST', '/api/auth/logout').catch(() => {});
     clearSession();
   }
 
+  // --- local snapshot (IndexedDB) --------------------------------------------------------------
+  // The last library the server sent, so the player can draw it instantly on the next visit and
+  // refresh in the background. Falls back to nothing when IndexedDB is unavailable.
+  const snapshot = (() => {
+    let dbp = null;
+    const open = () => dbp || (dbp = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open('resona', 1);
+        req.onupgradeneeded = () => req.result.createObjectStore('kv');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (e) { resolve(null); }
+    }));
+    const run = async (mode, fn) => {
+      const db = await open();
+      if (!db) return undefined;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction('kv', mode);
+          const r = fn(tx.objectStore('kv'));
+          tx.oncomplete = () => resolve(r && 'result' in r ? r.result : undefined);
+          tx.onerror = tx.onabort = () => resolve(undefined);
+        } catch (e) { resolve(undefined); }
+      });
+    };
+    const scope = (k) => k + ':' + ((user() || {}).id || 'anon');
+    return {
+      get: (k) => run('readonly', (st) => st.get(scope(k))),
+      set: (k, v) => run('readwrite', (st) => st.put(v, scope(k))),
+      clear: () => run('readwrite', (st) => st.clear()),
+    };
+  })();
+
   // --- HTTP ---------------------------------------------------------------------------------
+  // A thin bar at the top of the page while requests take longer than a moment.
+  let inflight = 0; let progressTimer = null;
+  function progress(delta) {
+    inflight = Math.max(0, inflight + delta);
+    let bar = document.getElementById('topProgress');
+    if (!bar) { bar = el('div', 'top-progress', null, { id: 'topProgress', 'aria-hidden': 'true' }); document.body.append(bar); }
+    clearTimeout(progressTimer);
+    if (inflight > 0) progressTimer = setTimeout(() => { bar.classList.remove('done'); bar.classList.add('active'); }, 150);
+    else if (bar.classList.contains('active')) { bar.classList.add('done'); progressTimer = setTimeout(() => bar.classList.remove('active', 'done'), 350); }
+  }
+
   async function request(method, path, body, raw) {
+    progress(1);
+    try { return await send(method, path, body, raw); } finally { progress(-1); }
+  }
+  async function send(method, path, body, raw) {
     const headers = {};
     if (token()) headers.Authorization = 'Bearer ' + token();
     if (body !== undefined && !raw) headers['Content-Type'] = 'application/json';
@@ -66,18 +115,42 @@ const RESONA = (() => {
   // The session token itself never goes into a URL.
   let media = '';
   let mediaTimer = null;
+  // The token is kept across page loads (until an hour before it expires) so media URLs stay the
+  // same and the browser can reuse cached artwork instead of downloading it again.
+  /** Uses the token saved by an earlier visit, if it is still good for an hour. */
+  function loadSavedMediaToken() {
+    if (media) return true;
+    try {
+      const saved = JSON.parse(store.get(MEDIA_KEY) || 'null');
+      if (saved && saved.token && saved.exp - Date.now() > 3600000) media = saved.token;
+    } catch (e) { /* ignore */ }
+    return !!media;
+  }
   async function refreshMediaToken() {
-    const res = await request('GET', '/api/auth/media-token');
-    media = res.ok && res.data ? res.data.token : '';
+    loadSavedMediaToken();
+    const before = media;
+    const res = await request('GET', '/api/auth/media-token' + (media ? '?current=' + encodeURIComponent(media) : ''));
+    if (res.ok && res.data) {
+      media = res.data.token;
+      store.set(MEDIA_KEY, JSON.stringify({ token: media, exp: res.data.expiresAtMs }));
+      if (before && before !== media) document.dispatchEvent(new CustomEvent('resona:media-token'));
+    } else if (res.status === 401) {
+      media = '';
+    }
     clearInterval(mediaTimer);
-    if (media) mediaTimer = setInterval(refreshMediaToken, 6 * 60 * 60 * 1000);
+    if (media) mediaTimer = setInterval(refreshMediaToken, 30 * 60 * 1000);
     return !!media;
   }
   const mediaToken = () => media;
   const q = encodeURIComponent;
   const streamUrl = (t) => '/api/tracks/stream?id=' + q(t.id) + '&mt=' + q(media);
-  const artUrl = (t) => '/api/thumbnails?trackId=' + q(t.id) + '&mt=' + q(media);
-  const albumCoverUrl = (id) => '/api/library/album-cover?albumId=' + q(id) + '&mt=' + q(media);
+  // Lists and grids ask for small copies (`size`); `v` (the artwork's version) lets the browser
+  // cache them for a long time. Pass size 0 for the original.
+  const ART_SIZE = Math.round(320 * Math.min(2, window.devicePixelRatio || 1));
+  const artUrl = (t, size) => '/api/thumbnails?trackId=' + q(t.id) + (size === 0 ? '' : '&size=' + (size || ART_SIZE))
+    + (t.artVersion ? '&v=' + t.artVersion : '') + '&mt=' + q(media);
+  const albumCoverUrl = (id, size, v) => '/api/library/album-cover?albumId=' + q(id) + (size === 0 ? '' : '&size=' + (size || ART_SIZE))
+    + (v ? '&v=' + v : '') + '&mt=' + q(media);
   const subtitleUrl = (t, sub) => '/api/tracks/subtitle?id=' + q(t.id) + '&sub=' + q(sub) + '&mt=' + q(media);
   const isVideo = (t) => /^video\//i.test((t && t.mimeType) || '');
 
@@ -165,6 +238,8 @@ const RESONA = (() => {
     logo: 'M4 14v-4M8 18V6M12 15V9M16 20V4M20 14v-4',
     home: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
     search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5',
+    history: 'M3 12a9 9 0 1 0 2.6-6.4M3 4v4h4M12 7v5l3 2',
+    chart: 'M4 20V11M10 20V5M16 20v-6M21 20H3',
     library: 'M4 4v16M9 4v16M14 4l6 16',
     plus: 'M12 5v14M5 12h14',
     back: 'M15 18l-6-6 6-6',
@@ -187,6 +262,11 @@ const RESONA = (() => {
     devices: 'M3 5h13v10H3zM7 19h5M18 8h3v11h-3z',
     activity: 'M3 12h4l3-8 4 16 3-8h4',
     settings: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
+    download: 'M12 4v12M7 11l5 5 5-5M4 20h16',
+    sort: 'M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4',
+    filter: 'M3 5h18l-7 8v6l-4 2v-8z',
+    grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+    list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
     link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
     more: '',
     refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
@@ -265,11 +345,82 @@ const RESONA = (() => {
     };
     if (url) {
       const img = el('img', null, null, { alt: '', loading: opts && opts.eager ? 'eager' : 'lazy', decoding: 'async' });
-      img.addEventListener('error', fallback, { once: true });
+      img.addEventListener('load', () => img.classList.add('loaded'), { once: true });
+      const track = opts && opts.track;
+      img.addEventListener('error', () => {
+        fallback();
+        // A video with no thumbnail on the server: grab a frame here, upload it, then show it.
+        if (track && isVideo(track)) captureThumbnail(track).then((ok) => {
+          if (!ok || !box.isConnected) return;
+          clear(box); box.classList.remove('fallback', 'g' + artworkGradientIndex(seed));
+          const fresh = el('img', null, null, { alt: '', decoding: 'async' });
+          fresh.addEventListener('load', () => fresh.classList.add('loaded'), { once: true });
+          fresh.src = artUrl(track) + '&v=' + Date.now();
+          box.append(fresh);
+        });
+      }, { once: true });
       img.src = url;
       box.append(img);
     } else fallback();
     return box;
+  }
+  // Placeholders shown while content loads.
+  function skeletonGrid(n) {
+    return el('div', 'skeleton-grid', Array.from({ length: n || 12 }, (_, i) => el('div', 'skeleton-card', [
+      el('div', 'skeleton art-sq'), el('div', 'skeleton line'), el('div', 'skeleton line short'),
+    ], { style: { animationDelay: (i * 40) + 'ms' } })));
+  }
+  function skeletonRows(n) {
+    return el('div', 'skeleton-rows', Array.from({ length: n || 8 }, () => el('div', 'skeleton-row', [
+      el('div', 'skeleton thumb'), el('div', 'skeleton-stack', [el('div', 'skeleton line'), el('div', 'skeleton line short')]),
+    ])));
+  }
+
+  /** Artwork for a track; videos without a thumbnail get one captured from the video. */
+  // Songs the library knows have no artwork skip the request; videos still try (and capture a frame).
+  const trackArt = (t, cls, opts) => artwork(t.title, t.hasArtwork === false && !isVideo(t) ? null : artUrl(t), cls, Object.assign({}, opts, { track: t }));
+
+  // Frame capture runs one video at a time and tries each track once per page load.
+  // Every artwork box showing the same video waits on the same capture.
+  const captures = new Map();
+  let captureChain = Promise.resolve();
+  function captureThumbnail(track) {
+    if (captures.has(track.id)) return captures.get(track.id);
+    const run = () => grabFrame(track).then((blob) => (blob ? request('PUT', '/api/thumbnails?trackId=' + q(track.id), blob, true) : null))
+      .then((res) => !!(res && res.ok)).catch(() => false);
+    const p = captureChain.then(run, run);
+    captureChain = p;
+    captures.set(track.id, p);
+    return p;
+  }
+  function grabFrame(track) {
+    return new Promise((resolve) => {
+      const v = document.createElement('video');
+      v.muted = true; v.preload = 'auto'; v.playsInline = true; v.crossOrigin = 'anonymous';
+      let done = false;
+      const finish = (blob) => {
+        if (done) return; done = true; clearTimeout(timer);
+        v.removeAttribute('src'); v.load();
+        resolve(blob);
+      };
+      const timer = setTimeout(() => finish(null), 20000);
+      v.addEventListener('loadedmetadata', () => {
+        const d = isFinite(v.duration) ? v.duration : 0;
+        // 10% in skips black intros and title cards.
+        v.currentTime = d > 0 ? Math.min(Math.max(d * 0.1, 1), 60) : 3;
+      }, { once: true });
+      v.addEventListener('seeked', () => {
+        const w = 640, h = Math.round(w * (v.videoHeight || 360) / (v.videoWidth || 640));
+        if (!v.videoWidth) { finish(null); return; }
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        try {
+          c.getContext('2d').drawImage(v, 0, 0, w, h);
+          c.toBlob((b) => finish(b && b.size > 1000 ? b : null), 'image/jpeg', 0.82);
+        } catch (e) { finish(null); }
+      }, { once: true });
+      v.addEventListener('error', () => finish(null), { once: true });
+      v.src = streamUrl(track);
+    });
   }
 
   // --- feedback -----------------------------------------------------------------------------
@@ -293,7 +444,7 @@ const RESONA = (() => {
       if (message) form.append(el('p', null, message));
       let field = null;
       if (input) {
-        field = el('input', null, null, { type: input.type || 'text', value: input.value || '', placeholder: input.placeholder || '', 'aria-label': input.label || title, required: input.required ? true : null, minlength: input.minlength || null });
+        field = el('input', null, null, { type: input.type || 'text', value: input.value || '', placeholder: input.placeholder || '', 'aria-label': input.label || title, required: input.required ? true : null, minlength: input.minlength || null, step: input.step || (input.type === 'number' ? 'any' : null), inputmode: input.inputmode || null });
         form.append(input.label ? el('label', 'field', [input.label, field]) : field);
       } else if (textarea) {
         field = el('textarea', null, null, { placeholder: textarea.placeholder || '', 'aria-label': textarea.label || title });
@@ -323,9 +474,9 @@ const RESONA = (() => {
   return {
     token, user, setSession, clearSession, signOut,
     request, get, post, put, del, upload, errorOf,
-    streamUrl, artUrl, albumCoverUrl, subtitleUrl, isVideo, refreshMediaToken, mediaToken,
+    grabFrame, snapshot, streamUrl, artUrl, trackArt, albumCoverUrl, subtitleUrl, isVideo, refreshMediaToken, loadSavedMediaToken, mediaToken,
     fmtTime, fmtLong, fmtBytes, timeAgo, fmtDate, fmtDateTime, formatOf, deviceName,
-    el, append, clear, icon, iconButton, artwork, artworkGradientIndex,
+    el, append, clear, icon, iconButton, artwork, artworkGradientIndex, skeletonGrid, skeletonRows,
     toast, dialog, debounce,
   };
 })();

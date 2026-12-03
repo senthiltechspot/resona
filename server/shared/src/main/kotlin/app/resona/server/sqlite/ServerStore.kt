@@ -2,6 +2,7 @@ package app.resona.server.sqlite
 
 import app.resona.server.shared.LyricsRecord
 import app.resona.server.shared.MetadataRecord
+import app.resona.server.shared.PlayEvent
 import app.resona.server.shared.ServerAlbum
 import app.resona.server.shared.ServerArtist
 import app.resona.server.shared.ServerSession
@@ -10,6 +11,8 @@ import app.resona.server.shared.ServerUser
 import app.resona.server.shared.SessionDetail
 import app.resona.server.shared.ThumbnailRecord
 import app.resona.server.shared.TrackKind
+import app.resona.server.shared.TrackOverride
+import app.resona.server.shared.withOverride
 import app.resona.server.shared.TrackStatus
 import java.io.File
 import java.nio.file.Files
@@ -21,7 +24,8 @@ import java.sql.SQLException
 
 /**
  * SQLite-backed library + users/sessions store (`jdbc:sqlite`). Schema version 1:
- * `tracks`, `artists`, `albums`, `lyrics`, `thumbnails`, `metadata_cache`, `users`, `sessions`.
+ * `tracks`, `artists`, `albums`, `lyrics`, `thumbnails`, `metadata_cache`, `users`, `sessions`,
+ * `play_events` (history + analytics; added later with CREATE TABLE IF NOT EXISTS).
  *
  * Thread-safe: all JDBC reads/writes synchronize on [dbLock] so concurrent Ktor handlers and
  * background enrichment jobs cannot interleave transactions or corrupt `autoCommit`.
@@ -148,25 +152,45 @@ class ServerStore(dataDir: File) : AutoCloseable {
         query("SELECT * FROM tracks WHERE artist_id = ? ORDER BY album_id, title", artistId) { rowToTrack(it) }
 
     /** Artwork for an album: the first track in it that carries a stored thumbnail. */
-    fun albumThumbnail(albumId: String): ThumbnailRecord? = synchronized(dbLock) {
-        for (t in tracksForAlbum(albumId)) {
-            val thumb = thumbnail(t.id)
-            if (thumb != null) return@synchronized thumb
-        }
-        null
-    }
+    fun albumThumbnail(albumId: String): ThumbnailRecord? =
+        query(
+            "SELECT th.track_id, th.blob, th.mime FROM tracks t JOIN thumbnails th ON th.track_id = t.id " +
+                "WHERE t.album_id = ? ORDER BY t.title LIMIT 1",
+            albumId,
+        ) { ThumbnailRecord(it.getString("track_id")!!, it.getBytes("blob")!!, it.getString("mime")!!) }.firstOrNull()
+
+    /** A track as listed to players: no embedded cover bytes, plus a version of its artwork (or null). */
+    data class Listed(val track: ServerTrack, val artVersion: Long?)
+
+    /**
+     * Every track for library lists, without reading the embedded cover blobs (a big library has
+     * hundreds of MB of them). `artVersion` changes when the artwork does, so clients can cache images.
+     */
+    fun trackListing(): List<Listed> = query("$LISTING ORDER BY t.title") { rowToListed(it) }
+
+    fun albumListing(albumId: String): List<Listed> = query("$LISTING WHERE t.album_id = ? ORDER BY t.title", albumId) { rowToListed(it) }
+
+    fun artistListing(artistId: String): List<Listed> = query("$LISTING WHERE t.artist_id = ? ORDER BY t.title", artistId) { rowToListed(it) }
+
+    private fun rowToListed(rs: ResultSet) = Listed(rowToTrack(rs), longOrNull(rs, "art_len"))
 
     fun search(term: String): List<ServerTrack> {
         val q = term.trim().lowercase().ifBlank { return emptyList() }
         val escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         val like = "%$escaped%"
+        return searchListing(term).map { it.track }
+    }
+
+    fun searchListing(term: String): List<Listed> {
+        val q = term.trim().lowercase().ifBlank { return emptyList() }
+        val like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         return query(
-            "SELECT * FROM tracks WHERE LOWER(title) LIKE ? ESCAPE '\\' " +
-                "OR LOWER(artist_name) LIKE ? ESCAPE '\\' " +
-                "OR LOWER(COALESCE(album_title, '')) LIKE ? ESCAPE '\\' " +
-                "ORDER BY title",
+            "$LISTING WHERE LOWER(t.title) LIKE ? ESCAPE '\\' " +
+                "OR LOWER(t.artist_name) LIKE ? ESCAPE '\\' " +
+                "OR LOWER(COALESCE(t.album_title, '')) LIKE ? ESCAPE '\\' " +
+                "ORDER BY t.title",
             like, like, like,
-        ) { rowToTrack(it) }
+        ) { rowToListed(it) }
     }
 
     fun artists(): List<ServerArtist> =
@@ -193,8 +217,12 @@ class ServerStore(dataDir: File) : AutoCloseable {
         }.firstOrNull()
 
     /** Add/refresh scan output rows (used for uploads + rescans), keeping unrelated rows. */
-    fun upsertTracks(tracks: List<ServerTrack>) = tx {
-        for (t in tracks) {
+    fun upsertTracks(scanned: List<ServerTrack>) = tx { writeTracks(scanned) }
+
+    /** Body of [upsertTracks] without its own transaction (tx blocks must not nest). */
+    private fun writeTracks(scanned: List<ServerTrack>) {
+        val overrides = trackOverrides()
+        for (t in scanned.map { it.withOverride(overrides[it.id]) }) {
             exec(
                 "INSERT OR REPLACE INTO tracks(id, path, kind, artist_id, artist_name, album_id, album_title, title, duration_ms, " +
                     "size_bytes, mime_type, codec, year, added_at_ms, cover_art, cover_art_mime, web_dav_node_id) " +
@@ -210,7 +238,9 @@ class ServerStore(dataDir: File) : AutoCloseable {
     }
 
     /** Replace the whole library (scan output) in one transaction. */
-    fun replaceAll(tracks: List<ServerTrack>) = tx {
+    fun replaceAll(scanned: List<ServerTrack>) = tx {
+        val overrides = trackOverrides()
+        val tracks = scanned.map { it.withOverride(overrides[it.id]) }
         exec("DELETE FROM tracks")
         exec("DELETE FROM artists")
         exec("DELETE FROM albums")
@@ -240,7 +270,7 @@ class ServerStore(dataDir: File) : AutoCloseable {
     fun libraryStatus(): List<TrackStatus> = query(
         "SELECT t.id, t.title, t.artist_name, t.album_title, t.mime_type, t.codec, t.size_bytes, t.duration_ms, t.added_at_ms, " +
             "t.path, t.kind, l.track_id AS lyrics_id, COALESCE(l.synced, '') AS synced, " +
-            "(t.cover_art IS NOT NULL OR th.track_id IS NOT NULL) AS has_art " +
+            "(t.cover_art IS NOT NULL OR th.track_id IS NOT NULL) AS has_art, length(th.blob) AS art_len " +
             "FROM tracks t LEFT JOIN lyrics l ON l.track_id = t.id LEFT JOIN thumbnails th ON th.track_id = t.id " +
             "ORDER BY t.artist_name COLLATE NOCASE, t.album_title COLLATE NOCASE, t.title COLLATE NOCASE",
     ) {
@@ -259,6 +289,7 @@ class ServerStore(dataDir: File) : AutoCloseable {
             hasLyrics = it.getString("lyrics_id") != null,
             hasSyncedLyrics = it.getString("synced").orEmpty().isNotBlank(),
             hasArtwork = it.getInt("has_art") != 0,
+            artVersion = longOrNull(it, "art_len"),
         )
     }
 
@@ -341,6 +372,7 @@ class ServerStore(dataDir: File) : AutoCloseable {
     }
 
     fun deleteUser(userId: String) = tx {
+        exec("DELETE FROM play_events WHERE user_id = ?", userId)
         exec("DELETE FROM sessions WHERE user_id = ?", userId)
         exec("DELETE FROM users WHERE id = ?", userId)
     }
@@ -398,6 +430,161 @@ class ServerStore(dataDir: File) : AutoCloseable {
         exec("DELETE FROM sessions WHERE user_id = ?", userId)
     }
 
+    // --- server settings (changed from the dashboard) ---------------------------------------------
+
+    fun setting(key: String): String? =
+        query("SELECT value FROM settings WHERE key = ?", key) { it.getString(1) }.firstOrNull()
+
+    fun setSetting(key: String, value: String?) {
+        if (value == null) exec("DELETE FROM settings WHERE key = ?", key)
+        else exec("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value)
+    }
+
+    // --- edited track details ----------------------------------------------------------------------
+
+    fun trackOverrides(): Map<String, TrackOverride> =
+        query("SELECT * FROM track_overrides") { rowToOverride(it) }.associateBy { it.trackId }
+
+    fun trackOverride(trackId: String): TrackOverride? =
+        query("SELECT * FROM track_overrides WHERE track_id = ?", trackId) { rowToOverride(it) }.firstOrNull()
+
+    /**
+     * Saves edited details and applies them to the library now. The first edit remembers the file's
+     * own values, so [clearTrackOverride] can restore them without a rescan. Returns the updated track.
+     */
+    fun setTrackOverride(o: TrackOverride): ServerTrack? = tx {
+        val current = track(o.trackId) ?: return@tx null
+        val existing = trackOverride(o.trackId)
+        exec(
+            "INSERT INTO track_overrides(track_id, title, artist_name, album_title, year, updated_at_ms, " +
+                "orig_title, orig_artist_name, orig_album_title, orig_year) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+                "ON CONFLICT(track_id) DO UPDATE SET title = excluded.title, artist_name = excluded.artist_name, " +
+                "album_title = excluded.album_title, year = excluded.year, updated_at_ms = excluded.updated_at_ms",
+            o.trackId, o.title, o.artistName, o.albumTitle, o.year, o.updatedAtMs,
+            current.title, current.artistName, current.albumTitle, current.year,
+        )
+        val base = if (existing == null) current else originalTrack(current)
+        writeTracks(listOf(base))
+        pruneArtistsAndAlbums()
+        track(o.trackId)
+    }
+
+    /** Removes edits and restores the file's own details. Returns the restored track. */
+    fun clearTrackOverride(trackId: String): ServerTrack? = tx {
+        val current = track(trackId) ?: return@tx null
+        if (trackOverride(trackId) == null) return@tx current
+        val original = originalTrack(current)
+        exec("DELETE FROM track_overrides WHERE track_id = ?", trackId)
+        writeTracks(listOf(original))
+        pruneArtistsAndAlbums()
+        track(trackId)
+    }
+
+    /** The track as its file describes it (before edits), from the values saved at the first edit. */
+    private fun originalTrack(current: ServerTrack): ServerTrack {
+        val row = query("SELECT orig_title, orig_artist_name, orig_album_title, orig_year FROM track_overrides WHERE track_id = ?", current.id) {
+            listOf(it.getString("orig_title"), it.getString("orig_artist_name"), it.getString("orig_album_title"), intOrNull(it, "orig_year")?.toString())
+        }.firstOrNull() ?: return current
+        val artist = row[1] ?: current.artistName
+        val album = row[2]
+        return ServerTrack(
+            id = current.id, path = current.path, kind = current.kind,
+            artistId = app.resona.server.shared.artistIdOf(artist), artistName = artist,
+            albumId = album?.let { app.resona.server.shared.albumIdOf(it, artist) }, albumTitle = album,
+            title = row[0] ?: current.title, durationMs = current.durationMs, mimeType = current.mimeType,
+            sizeBytes = current.sizeBytes, codec = current.codec, year = row[3]?.toInt(), addedAtMs = current.addedAtMs,
+            coverArt = current.coverArt, coverArtMime = current.coverArtMime, webDavNodeId = current.webDavNodeId,
+        )
+    }
+
+    private fun pruneArtistsAndAlbums() {
+        exec("DELETE FROM artists WHERE id NOT IN (SELECT artist_id FROM tracks)")
+        exec("DELETE FROM albums WHERE id NOT IN (SELECT album_id FROM tracks WHERE album_id IS NOT NULL)")
+    }
+
+    private fun rowToOverride(rs: ResultSet) = TrackOverride(
+        trackId = rs.getString("track_id")!!,
+        title = rs.getString("title"),
+        artistName = rs.getString("artist_name"),
+        albumTitle = rs.getString("album_title"),
+        year = intOrNull(rs, "year"),
+        updatedAtMs = rs.getLong("updated_at_ms"),
+    )
+
+    fun deleteThumbnail(trackId: String) = exec("DELETE FROM thumbnails WHERE track_id = ?", trackId)
+
+    // --- play history ------------------------------------------------------------------------------
+
+    /** Starts a play of [track] for [userId]; returns the new event id. */
+    fun insertPlay(
+        userId: String,
+        track: ServerTrack,
+        startedAtMs: Long,
+        playedMs: Long,
+        durationMs: Long,
+        completed: Boolean,
+        client: String?,
+    ): Long = tx {
+        exec(
+            "INSERT INTO play_events(user_id, track_id, title, artist_name, album_title, is_video, started_at_ms, " +
+                "played_ms, duration_ms, completed, client) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            userId, track.id, track.title, track.artistName, track.albumTitle,
+            if (track.mimeType?.startsWith("video/") == true) 1 else 0,
+            startedAtMs, playedMs, durationMs, if (completed) 1 else 0, client,
+        )
+        query("SELECT last_insert_rowid() AS id") { it.getLong("id") }.first()
+    }
+
+    /** Updates the listened time of the user's own play; false if it isn't theirs or doesn't exist. */
+    fun updatePlay(id: Long, userId: String, playedMs: Long, durationMs: Long, completed: Boolean): Boolean =
+        exec(
+            "UPDATE play_events SET played_ms = MAX(played_ms, ?), duration_ms = CASE WHEN ? > 0 THEN ? ELSE duration_ms END, " +
+                "completed = MAX(completed, ?) WHERE id = ? AND user_id = ?",
+            playedMs, durationMs, durationMs, if (completed) 1 else 0, id, userId,
+        ) > 0
+
+    /** Newest first. [userId] null = everyone (admin log). [beforeMs] pages backwards. */
+    fun playHistory(userId: String?, limit: Int, beforeMs: Long? = null, minPlayedMs: Long = 0): List<PlayEvent> {
+        val where = mutableListOf("p.played_ms >= ?")
+        val args = mutableListOf<Any?>(minPlayedMs)
+        if (userId != null) { where += "p.user_id = ?"; args += userId }
+        if (beforeMs != null) { where += "p.started_at_ms < ?"; args += beforeMs }
+        args += limit.coerceIn(1, 500)
+        return query(
+            "SELECT p.*, u.username FROM play_events p LEFT JOIN users u ON u.id = p.user_id " +
+                "WHERE ${where.joinToString(" AND ")} ORDER BY p.started_at_ms DESC, p.id DESC LIMIT ?",
+            *args.toTypedArray(),
+        ) { rowToPlay(it) }
+    }
+
+    /** Every play started at or after [sinceMs] (for analytics), oldest first. */
+    fun playsSince(sinceMs: Long, userId: String? = null): List<PlayEvent> = query(
+        "SELECT p.*, u.username FROM play_events p LEFT JOIN users u ON u.id = p.user_id WHERE p.started_at_ms >= ?" +
+            (if (userId != null) " AND p.user_id = ?" else "") + " ORDER BY p.started_at_ms",
+        *listOfNotNull<Any>(sinceMs, userId).toTypedArray(),
+    ) { rowToPlay(it) }
+
+    /** Removes one of the user's plays, or all of them when [id] is null. Returns rows removed. */
+    fun deleteHistory(userId: String, id: Long? = null): Int =
+        if (id == null) exec("DELETE FROM play_events WHERE user_id = ?", userId)
+        else exec("DELETE FROM play_events WHERE user_id = ? AND id = ?", userId, id)
+
+    private fun rowToPlay(rs: ResultSet) = PlayEvent(
+        id = rs.getLong("id"),
+        userId = rs.getString("user_id")!!,
+        username = rs.getString("username"),
+        trackId = rs.getString("track_id")!!,
+        title = rs.getString("title")!!,
+        artistName = rs.getString("artist_name")!!,
+        albumTitle = rs.getString("album_title"),
+        isVideo = rs.getInt("is_video") != 0,
+        startedAtMs = rs.getLong("started_at_ms"),
+        playedMs = rs.getLong("played_ms"),
+        durationMs = rs.getLong("duration_ms"),
+        completed = rs.getInt("completed") != 0,
+        client = rs.getString("client"),
+    )
+
     fun deleteExpiredSessions() {
         exec("DELETE FROM sessions WHERE expires_epoch_ms < ?", System.currentTimeMillis())
     }
@@ -405,6 +592,10 @@ class ServerStore(dataDir: File) : AutoCloseable {
     override fun close() = synchronized(dbLock) { conn.close() }
 
     private companion object {
+        /** Track columns without the cover blob (NULL in its place), plus the artwork's size as a version. */
+        const val LISTING = "SELECT t.id, t.path, t.kind, t.artist_id, t.artist_name, t.album_id, t.album_title, t.title, " +
+            "t.duration_ms, t.size_bytes, t.mime_type, t.codec, t.year, t.added_at_ms, NULL AS cover_art, t.cover_art_mime, " +
+            "t.web_dav_node_id, length(th.blob) AS art_len FROM tracks t LEFT JOIN thumbnails th ON th.track_id = t.id"
         val SCHEMA = listOf(
             """
             CREATE TABLE IF NOT EXISTS tracks (
@@ -432,6 +623,24 @@ class ServerStore(dataDir: File) : AutoCloseable {
                 token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_epoch_ms INTEGER NOT NULL
             )
             """,
+            """
+            CREATE TABLE IF NOT EXISTS play_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, track_id TEXT NOT NULL,
+                title TEXT NOT NULL, artist_name TEXT NOT NULL, album_title TEXT, is_video INTEGER NOT NULL,
+                started_at_ms INTEGER NOT NULL, played_ms INTEGER NOT NULL, duration_ms INTEGER NOT NULL,
+                completed INTEGER NOT NULL, client TEXT
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS play_events_user_time ON play_events(user_id, started_at_ms)",
+            "CREATE INDEX IF NOT EXISTS play_events_time ON play_events(started_at_ms)",
+            """
+            CREATE TABLE IF NOT EXISTS track_overrides (
+                track_id TEXT PRIMARY KEY, title TEXT, artist_name TEXT, album_title TEXT, year INTEGER,
+                updated_at_ms INTEGER NOT NULL,
+                orig_title TEXT, orig_artist_name TEXT, orig_album_title TEXT, orig_year INTEGER
+            )
+            """,
+            "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
         )
     }
 }

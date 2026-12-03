@@ -65,9 +65,26 @@ index, lyrics, artwork, user accounts (passwords as salted BCrypt hashes) and
 sign-in sessions. For each session it records the device's user agent and IP
 address so admins can see and sign out devices under *Sessions & devices*.
 Recent admin activity (sign-ins, user changes, lyric edits, uploads) is kept in
-memory only and is cleared when the server restarts. To find lyrics and artwork
-the server sends a song's title, artist and length to LrcLib, MusicBrainz and
-Cover Art Archive. Nothing is sent to the Resona developers.
+memory only and is cleared when the server restarts.
+
+**Play history.** When you play a song or video in the web player, the server
+records what you played, when, for how long, and from which app. You can see and
+delete it under *History* in the player (one entry or everything). The server's
+admins can see everyone's plays in *Analytics* on the dashboard. Deleting a user
+deletes their history. It never leaves the server.
+
+**Online lookups.** To find lyrics and artwork the server sends a song's title,
+artist and length to LrcLib, MusicBrainz and Cover Art Archive. For a video with
+no thumbnail whose name looks like a YouTube download, it searches YouTube for
+the title and downloads that video's thumbnail; set `RESONA_YOUTUBE_THUMBNAILS=0`
+to turn this off. Nothing is sent to the Resona developers.
+
+**Link imports and tools.** Link import is off until an admin turns it on. When
+used, the server downloads from the link you paste (directly, through yt-dlp, or
+through BitTorrent for magnet links, which shares pieces with other peers while
+downloading). Installing or updating yt-dlp or ffmpeg from the dashboard
+downloads them from GitHub (yt-dlp releases and yt-dlp/FFmpeg-Builds) and checks
+them against the published SHA-256 sums.
 
 The Resona apps are licensed under the Apache License 2.0 and Resona Server under the GNU AGPL v3.0. See `NOTICE.md` for the full
 list of third-party notices. Source: https://github.com/SenthilTechspot/Resona

@@ -5,6 +5,47 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 
 ## [Unreleased]
 
+## [0.2.2]
+
+### Added
+- **History** in the web player: everything you've listened to and watched, grouped by day, with
+  how much you played. Play again, remove one entry, or clear it all.
+- **Analytics** on the admin dashboard: plays and time played, plays per day, time of day, top
+  songs, artists and listeners, and a play log for everyone or one person. Built from the
+  server's own history; nothing is sent anywhere.
+- **Video thumbnails** for videos without embedded artwork: the YouTube thumbnail when the file
+  looks like a YouTube download (the title must match), otherwise a frame from the video
+  (ffmpeg on the server, or captured by the web player and saved on the server).
+- **Import from links**: paste a direct file link, a YouTube / Dailymotion / Vimeo / SoundCloud
+  link (any site yt-dlp supports) or a magnet link (aria2c). Imports run in the background with
+  progress and can be cancelled. Admins can turn link import on from Settings; links to private
+  network addresses are refused, on every redirect.
+- **Tools installer**: Settings shows yt-dlp, ffmpeg and aria2c and can install or update yt-dlp
+  and ffmpeg into the data folder, checked against the published SHA-256 sums.
+- **All songs** page in the sidebar, with sort (title, artist, album, date added, length, year)
+  and filters (music, videos, synced lyrics, no lyrics, no artwork).
+- **Music / Video / Lyrics** switch when a song has a matching video: changes view and keeps
+  your place.
+- **Edit track details** (title, artist, album, year, track number) from the dashboard; edits
+  survive rescans and can be restored.
+- **Search artwork manually** for a song or album and pick a cover.
+- Loading skeletons, page transitions and progress feedback across the player and dashboard.
+
+### Changed
+- The default Docker image now includes ffmpeg, yt-dlp and aria2c, so link import and video
+  thumbnails work out of the box. `:<version>-slim` is the image without them;
+  `:<version>-link-import` is kept as an alias of the default. `install.sh` installs the tools
+  unless `--no-deps`.
+- The player loads much faster: the library is cached in the browser and refreshed in the
+  background, unchanged lists aren't re-sent, artwork is served resized and cached, and the
+  sign-in for media survives page reloads.
+- Lyrics editor "Shift all" takes any amount (e.g. `0.3`, `-1.25`, `250ms`), with quick buttons.
+
+### Fixed
+- The search field showed a second outline inside the rounded box when focused.
+- The arrow in dropdowns overlapped the text.
+- Saving edited file details in the library did nothing.
+
 ## [0.2.1]
 
 ### Added

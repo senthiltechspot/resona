@@ -17,6 +17,7 @@ fun jsonOf(vararg pairs: Pair<String, Any?>): JsonObject = JsonObject(buildMap {
             is String -> JsonPrimitive(v)
             is Int -> JsonPrimitive(v)
             is Long -> JsonPrimitive(v)
+            is Double -> JsonPrimitive(v)
             is Boolean -> JsonPrimitive(v)
             else -> JsonPrimitive(v.toString())
         })

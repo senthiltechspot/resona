@@ -111,9 +111,66 @@ data class TrackStatus(
     val hasLyrics: Boolean,
     val hasSyncedLyrics: Boolean,
     val hasArtwork: Boolean,
+    /** Changes when the artwork does (for cache-busting image URLs); null without artwork. */
+    val artVersion: Long? = null,
 ) {
     val isVideo: Boolean get() = mimeType?.startsWith("video/") == true
 }
+
+/**
+ * Details an admin edited for a track. They are applied over the file's own tags on every scan,
+ * so edits survive rescans without changing the (often read-only) media file. Null = keep the tag.
+ */
+data class TrackOverride(
+    val trackId: String,
+    val title: String?,
+    val artistName: String?,
+    val albumTitle: String?,
+    val year: Int?,
+    val updatedAtMs: Long,
+)
+
+/** Applies [o] to this track; identity (id, path) is unchanged so lyrics, artwork and history stay. */
+fun ServerTrack.withOverride(o: TrackOverride?): ServerTrack {
+    if (o == null) return this
+    val artist = o.artistName ?: artistName
+    val album = o.albumTitle ?: albumTitle
+    return ServerTrack(
+        id = id, path = path, kind = kind,
+        artistId = if (o.artistName != null) artistIdOf(artist) else artistId,
+        artistName = artist,
+        albumId = when {
+            album.isNullOrBlank() -> null
+            o.albumTitle != null || o.artistName != null -> albumIdOf(album, artist)
+            else -> albumId
+        },
+        albumTitle = album?.takeIf { it.isNotBlank() },
+        title = o.title ?: title,
+        durationMs = durationMs, mimeType = mimeType, sizeBytes = sizeBytes, codec = codec,
+        year = o.year ?: year, addedAtMs = addedAtMs,
+        coverArt = coverArt, coverArtMime = coverArtMime, webDavNodeId = webDavNodeId,
+    )
+}
+
+/**
+ * One listening or watching session of a track by a user (play history + analytics). Title, artist
+ * and album are copied when the play starts, so history survives rescans and deleted files.
+ */
+data class PlayEvent(
+    val id: Long,
+    val userId: String,
+    val username: String?,
+    val trackId: String,
+    val title: String,
+    val artistName: String,
+    val albumTitle: String?,
+    val isVideo: Boolean,
+    val startedAtMs: Long,
+    val playedMs: Long,
+    val durationMs: Long,
+    val completed: Boolean,
+    val client: String?,
+)
 
 /** A freshly issued token: the raw token is given once at login (`IssuedToken.token`);
  *  `session.tokenHash` is what the store keeps. */

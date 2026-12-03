@@ -73,13 +73,63 @@ const LyricsEditor = (() => {
     change(() => { e.lines.forEach((l) => { if (l.t !== null) l.t = Math.max(0, l.t + delta); }); });
     R.toast('Moved every line by ' + (delta >= 0 ? '+' : '') + (delta / 1000).toFixed(2) + 's');
   }
-  async function shiftAll() {
+  /** Seconds as typed ("0.3", "-1,25", "250ms", "+2") → milliseconds, or null when it isn't a number. */
+  function parseShift(raw) {
+    const v = String(raw || '').trim().toLowerCase().replace(',', '.').replace(/\s+/g, '');
+    const m = /^([+-]?(?:\d+\.?\d*|\.\d+))(ms|s)?$/.exec(v);
+    if (!m) return null;
+    const n = parseFloat(m[1]);
+    return Math.round(m[2] === 'ms' ? n : n * 1000);
+  }
+  function shiftAll() {
     if (!stamped().length) { R.toast('No lines have a time yet'); return; }
-    const value = await R.dialog({ title: 'Shift all lines', message: 'Move every timed line earlier or later, in seconds. Use a minus sign to move earlier.', input: { type: 'number', value: '0.5', label: 'Seconds', required: true }, confirmLabel: 'Shift' });
-    if (value === null) return;
-    const delta = Math.round(parseFloat(value) * 1000);
-    if (!isFinite(delta) || !delta) return;
-    change(() => { e.lines.forEach((l) => { if (l.t !== null) l.t = Math.max(0, l.t + delta); }); });
+    const d = R.el('dialog', 'modal');
+    const field = R.el('input', 'shift-input', null, { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: '0', 'aria-label': 'Seconds to shift' });
+    const err = R.el('p', 'error');
+    const preview = R.el('p', 'muted shift-preview');
+    const update = () => {
+      const ms = parseShift(field.value);
+      err.textContent = ms === null ? 'Enter a number of seconds, like 0.3 or -1.25' : '';
+      preview.textContent = ms === null || ms === 0 ? 'Every timed line stays where it is.'
+        : 'Every timed line moves ' + (ms > 0 ? 'later' : 'earlier') + ' by ' + (Math.abs(ms) / 1000).toFixed(3).replace(/\.?0+$/, '') + ' s.';
+    };
+    const bump = (sec) => {
+      const cur = parseShift(field.value) || 0;
+      const next = (cur + sec * 1000) / 1000;
+      field.value = String(Math.round(next * 1000) / 1000);
+      update();
+      field.focus();
+    };
+    const quick = R.el('div', 'shift-quick', [-1, -0.5, -0.1, 0.1, 0.5, 1].map((sec) =>
+      R.el('button', 'btn ghost small', (sec > 0 ? '+' : '−') + Math.abs(sec) + 's', { type: 'button', onclick: () => bump(sec) })));
+    const form = R.el('form', 'modal-body', [
+      R.el('h2', null, 'Shift all lines'),
+      R.el('p', null, 'Move every timed line by any amount, in seconds. Use a minus sign to move earlier (e.g. -0.25), or type milliseconds like 120ms.'),
+      R.el('label', 'field', ['Seconds', field]), quick, preview, err,
+      R.el('div', 'modal-actions', [
+        R.el('button', 'btn ghost', 'Cancel', { type: 'button', onclick: () => d.close() }),
+        R.el('button', 'btn primary', 'Shift', { type: 'submit' }),
+      ]),
+    ]);
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const delta = parseShift(field.value);
+      if (delta === null) { update(); field.focus(); return; }
+      d.close();
+      if (!delta) return;
+      change(() => { e.lines.forEach((l) => { if (l.t !== null) l.t = Math.max(0, l.t + delta); }); });
+      R.toast('Moved every line ' + (delta > 0 ? 'later' : 'earlier') + ' by ' + (Math.abs(delta) / 1000) + 's');
+    });
+    field.addEventListener('input', update);
+    field.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') { ev.preventDefault(); bump((ev.key === 'ArrowUp' ? 1 : -1) * (ev.shiftKey ? 1 : 0.1)); }
+    });
+    d.addEventListener('close', () => setTimeout(() => d.remove(), 0));
+    d.append(form);
+    document.body.append(d);
+    update();
+    d.showModal();
+    field.select();
   }
   function addLine() {
     const at = e.lines.length ? e.sel + 1 : 0;
@@ -296,7 +346,7 @@ const LyricsEditor = (() => {
     refs.undo = R.el('button', 'btn ghost', [R.icon('undo', 'sm'), 'Undo'], { type: 'button', onclick: undo, title: 'Undo (Ctrl+Z)' });
     const head = R.el('div', 'editor-head', [
       R.iconButton('back', 'Back', () => history.back(), 'filled'),
-      R.artwork(track.title, R.artUrl(track)),
+      R.trackArt(track),
       R.el('div', 'ellipsis', [R.el('div', 'editor-kicker', 'Lyrics editor'), R.el('div', 'editor-title ellipsis', [track.title, ' ', R.el('span', null, '· ' + track.artistName)])]),
       refs.dirty,
       R.el('div', 'btns', [

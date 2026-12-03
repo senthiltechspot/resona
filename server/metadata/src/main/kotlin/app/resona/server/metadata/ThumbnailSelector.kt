@@ -9,8 +9,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
- * Picks a thumbnail for a track: embedded artwork (already on the track row) → MusicBrainz
- * cover art. Stores the chosen image as a [ThumbnailRecord].
+ * Picks a thumbnail for a track: embedded artwork (already on the track row), then for videos
+ * YouTube or a frame from the file ([VideoThumbnails]), and for music MusicBrainz cover art.
+ * Stores the chosen image as a [ThumbnailRecord].
  */
 class ThumbnailSelector(
     private val store: ServerStore,
@@ -20,12 +21,17 @@ class ThumbnailSelector(
         .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
         .callTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
         .build(),
+    private val videoThumbnails: VideoThumbnails = VideoThumbnails(client),
 ) {
 
     suspend fun selectAndStore(track: ServerTrack) {
         if (store.thumbnail(track.id) != null) return
         track.coverArt?.let { bytes ->
             store.setThumbnail(ThumbnailRecord(track.id, bytes, track.coverArtMime ?: "image/png"))
+            return
+        }
+        if (track.mimeType?.startsWith("video/") == true) {
+            videoThumbnails.find(track)?.let { store.setThumbnail(ThumbnailRecord(track.id, it.bytes, it.mimeType)) }
             return
         }
         val match = musicBrainzClient.searchAsync(track.title, track.artistName)

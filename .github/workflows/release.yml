@@ -130,6 +130,54 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: "installer-${{ matrix.type }}-${{ matrix.os }}", path: out/* }
 
+  # Installs each installer on a clean runner of its own OS and checks that the server starts,
+  # serves the web player and dashboard, and accepts a sign-in. A failure stops the release.
+  smoke-test:
+    needs: installers
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, type: deb, artifact: installer-deb-ubuntu-latest }
+          - { os: ubuntu-latest, type: rpm, artifact: installer-rpm-ubuntu-latest }
+          - { os: macos-latest, type: dmg, artifact: installer-dmg-macos-latest }
+          - { os: macos-15-intel, type: dmg, artifact: installer-dmg-macos-15-intel }
+          - { os: windows-latest, type: msi, artifact: installer-msi-windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "${{ matrix.artifact }}", path: pkg }
+      - name: Install and test the .deb (Ubuntu)
+        if: matrix.type == 'deb'
+        run: |
+          sudo apt-get update && sudo apt-get install -y ./pkg/*.deb
+          scripts/smoke-test-server.sh /opt/resona-server/bin/resona-server
+      - name: Install and test the .rpm (Fedora)
+        if: matrix.type == 'rpm'
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w fedora:41 bash -c \
+            'dnf install -y ./pkg/*.rpm curl procps-ng >/dev/null && scripts/smoke-test-server.sh /opt/resona-server/bin/resona-server'
+      - name: Mount and test the .dmg
+        if: matrix.type == 'dmg'
+        run: |
+          # "yes" accepts the licence shown when the disk image is mounted.
+          yes | PAGER=cat hdiutil attach -nobrowse -mountpoint /Volumes/resona pkg/*.dmg >/dev/null
+          scripts/smoke-test-server.sh /Volumes/resona/resona-server.app/Contents/MacOS/resona-server
+          hdiutil detach /Volumes/resona
+      - name: Install the .msi silently
+        if: matrix.type == 'msi'
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem pkg -Filter *.msi | Select-Object -First 1).FullName
+          $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'msi.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content msi.log -Tail 50; exit $p.ExitCode }
+      - name: Test the installed Windows server
+        if: matrix.type == 'msi'
+        shell: bash
+        run: scripts/smoke-test-server.sh "/c/Program Files/resona-server/resona-server.exe"
+
   docker:
     needs: version
     if: github.ref_type == 'tag'
@@ -171,7 +219,7 @@ jobs:
           cache-from: type=gha
 
   publish:
-    needs: [version, android, server-dist, installers]
+    needs: [version, android, server-dist, installers, smoke-test]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:

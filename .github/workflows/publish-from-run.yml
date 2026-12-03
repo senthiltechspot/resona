@@ -1,0 +1,64 @@
+name: Publish release from a run
+
+# Fallback for when a Release run built everything but couldn't publish (e.g. one smoke test or
+# runner failed): publishes the files that run already built, without rebuilding. Pick the run,
+# the tag, and artifacts to leave out (e.g. one whose smoke test failed).
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Release workflow run id to take the files from
+        required: true
+      tag:
+        description: Tag to publish, e.g. v0.2.3 (must exist and match resonaVersion)
+        required: true
+      exclude:
+        description: Space-separated artifact names to leave out
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.tag }}" }
+      - name: Download the run's release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          EXCLUDE: ${{ inputs.exclude }}
+        run: |
+          mkdir -p dist
+          names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" --paginate --jq '.artifacts[] | select(.expired | not) | .name' \
+            | grep -E '^(installer-|server-dist$|android$)' || true)
+          for n in $names; do
+            case " $EXCLUDE " in *" $n "*) echo "leaving out $n"; continue;; esac
+            gh run download "$RUN_ID" -n "$n" -D dist
+          done
+          rm -f dist/.keep
+          ls -la dist
+          test -n "$(ls dist)"
+      - name: Checksums
+        run: cd dist && sha256sum -- * > SHA256SUMS
+      - name: Release notes from CHANGELOG.md
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          v="${TAG#v}"
+          awk -v v="$v" '$0 ~ "^## \\[?"v"\\]?" {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "Resona $v" > notes.md
+      - name: Create or update the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "Resona ${TAG#v}" --notes-file notes.md --verify-tag
+          fi

@@ -96,10 +96,10 @@ jobs:
         include:
           - { os: ubuntu-latest, type: deb, suffix: linux-amd64.deb }
           - { os: ubuntu-latest, type: rpm, suffix: linux-x86_64.rpm }
-          # macOS installers are paused until the project has an Apple Developer ID: an unsigned,
-          # unnotarized .dmg is blocked by Gatekeeper. macOS users can run the .zip/.tar with Java 17.
-          # - { os: macos-latest, type: dmg, suffix: macos-arm64.dmg }
-          # - { os: macos-13, type: dmg, suffix: macos-x64.dmg }
+          # The .dmg is not signed or notarized (no Apple Developer ID yet), so Gatekeeper asks
+          # users to approve it once; the README explains how.
+          - { os: macos-latest, type: dmg, suffix: macos-arm64.dmg }
+          - { os: macos-15-intel, type: dmg, suffix: macos-x64.dmg }
           - { os: windows-latest, type: msi, suffix: windows-x64.msi }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30

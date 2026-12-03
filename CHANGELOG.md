@@ -5,6 +5,16 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 
 ## [Unreleased]
 
+## [0.2.1]
+
+### Added
+- macOS installers (`.dmg`) for Apple silicon and Intel. They are not notarized yet; the README
+  explains how to open them the first time.
+- Signed Android APK and AAB attached to the release.
+
+### Fixed
+- The `-link-import` Docker image builds again (yt-dlp renamed its checksum file).
+
 ## [0.2.0]
 
 The first release as a self-hosted server with its own players.

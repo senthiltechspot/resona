@@ -135,13 +135,17 @@ the password is not reapplied on every start.
 ## Installers
 
 Each release on [GitHub](https://github.com/senthiltechspot/resona/releases) includes installers
-that bundle their own Java runtime: `.deb` and `.rpm` for Linux and `.msi` for Windows, plus a plain
-`.zip`/`.tar` for any OS with Java 17 (including macOS), and a `SHA256SUMS` file to check downloads.
+that bundle their own Java runtime: `.deb` and `.rpm` for Linux, `.msi` for Windows, `.dmg` for macOS
+(Apple silicon and Intel), plus a plain `.zip`/`.tar` for any OS with Java 17, and a `SHA256SUMS`
+file to check downloads.
 
 - **Windows**: the installer is not code-signed yet, so SmartScreen may say "Windows protected your
   PC". Choose **More info → Run anyway** after checking the file against `SHA256SUMS`.
-- **macOS**: a `.dmg` is paused until the project has an Apple Developer ID. Use Docker or the
-  `.zip` with Java 17 (`bin/resona-server`). Build one yourself with
+- **macOS**: the app is not notarized yet, so macOS says it "can't be opened". Drag resona-server
+  to Applications, try to open it once, then go to **System Settings → Privacy & Security** and
+  choose **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/resona-server.app`.
+
+Build an installer yourself with
 `RESONA_SERVER_ONLY=1 ./gradlew :server:server:jpackageInstaller -PinstallerType=dmg` (use the
 type for your OS: `deb`, `rpm`, `dmg`, `msi`).
 

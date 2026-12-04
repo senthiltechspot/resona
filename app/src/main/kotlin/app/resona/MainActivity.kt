@@ -73,6 +73,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.basicMarquee
@@ -854,6 +855,7 @@ private fun CredentialStep(
                 Spacer(Modifier.height(14.dp))
             }
             if (form.allowCustomHeaders) {
+                val remote = rememberRemoteTextField()
                 OutlinedTextField(
                     value = customHeaders,
                     onValueChange = { customHeaders = it },
@@ -861,7 +863,8 @@ private fun CredentialStep(
                     minLines = 2,
                     maxLines = if (isTv) 2 else Int.MAX_VALUE,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    readOnly = remote.readOnly,
+                    modifier = Modifier.fillMaxWidth().remoteFriendly(remote),
                 )
                 Spacer(Modifier.height(14.dp))
             }
@@ -994,6 +997,7 @@ private fun SetupField(
     trailing: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val remote = rememberRemoteTextField()
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -1003,6 +1007,7 @@ private fun SetupField(
         trailingIcon = trailing,
         singleLine = true,
         shape = RoundedCornerShape(12.dp),
+        readOnly = remote.readOnly,
         keyboardOptions = keyboardOptions,
         visualTransformation = visualTransformation,
         colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
@@ -1013,7 +1018,7 @@ private fun SetupField(
             unfocusedBorderColor = Color.Transparent,
             focusedBorderColor = MaterialTheme.colorScheme.primary,
         ),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().remoteFriendly(remote),
     )
 }
 
@@ -1355,12 +1360,18 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
                 return
             }
             val meta = p.mediaMetadata
-            p.currentMediaItem?.mediaId?.let { currentMediaId = it }
+            val mediaId = p.currentMediaItem?.mediaId
+            val sameItem = mediaId == null || mediaId == currentMediaId
+            mediaId?.let { currentMediaId = it }
             val title = meta.title?.toString() ?: nowPlaying?.title
             if (title != null) {
                 val artist = meta.artist?.toString()?.takeIf { it.isNotBlank() } ?: nowPlaying?.artist.orEmpty()
                 val artwork = meta.artworkUri?.toString() ?: nowPlaying?.artworkUrl
-                nowPlaying = NowPlaying(title, artist, artwork, nowPlaying?.mimeType)
+                // The next item's own type: keeping the last one left a video box (and its
+                // full-screen controls) up when a video was followed by a song.
+                val mimeType = mediaId?.let { queuedIdentity[it] }?.mimeType
+                    ?: nowPlaying?.mimeType?.takeIf { sameItem }
+                nowPlaying = NowPlaying(title, artist, artwork, mimeType)
             }
         }
         // Accurate play-duration tracking. onMediaItemTransition fires *after* the player has moved
@@ -1439,6 +1450,7 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
                 coverArtId = t.artworkId,
                 albumId = t.album?.id?.value,
                 artistId = t.artist.id.value,
+                mimeType = t.mimeType,
             )
         }
     }
@@ -2804,7 +2816,11 @@ private fun NowPlayingScreen(
                     }
                 }
                 Column(Modifier.weight(0.55f), verticalArrangement = Arrangement.Center) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         NowPlayingPanelChip(stringResource(R.string.now_playing_title), tvPanel == NowPlayingPage.Art && !showQueue) {
                             tvPanel = NowPlayingPage.Art; showQueue = false
                         }
@@ -2812,6 +2828,18 @@ private fun NowPlayingScreen(
                             tvPanel = NowPlayingPage.Lyrics; showQueue = false
                         }
                         NowPlayingPanelChip(stringResource(R.string.panel_up_next), showQueue) { showQueue = true }
+                        if (isVideo) {
+                            // A TV has no full-screen button on the picture: these sit with the
+                            // other chips, where the remote already goes.
+                            NowPlayingPanelChip(stringResource(if (musicMode) R.string.mode_video else R.string.mode_music), false) {
+                                setMusicMode(!musicMode)
+                            }
+                            if (!musicMode) {
+                                NowPlayingPanelChip(stringResource(R.string.video_fullscreen), false) {
+                                    tvPanel = NowPlayingPage.Art; showQueue = false; videoFullscreen = true
+                                }
+                            }
+                        }
                     }
                     Spacer(Modifier.height(20.dp))
                     titleBlock()
@@ -3111,7 +3139,7 @@ private enum class NowPlayingPage { Art, Lyrics }
 
 @Composable
 private fun NowPlayingPanelChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    androidx.compose.material3.FilterChip(selected = selected, onClick = onClick, label = { Text(label) })
+    androidx.compose.material3.FilterChip(selected = selected, onClick = onClick, label = { Text(label, maxLines = 1, softWrap = false) })
 }
 
 @Composable
@@ -4090,6 +4118,7 @@ private fun SearchScreen(
     }
     var filter by rememberSaveable { mutableStateOf("all") }
     val searchField: @Composable () -> Unit = {
+        val remote = rememberRemoteTextField()
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
@@ -4130,7 +4159,8 @@ private fun SearchScreen(
                 unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
             ),
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            readOnly = remote.readOnly,
+            modifier = Modifier.fillMaxWidth().remoteFriendly(remote),
         )
     }
     val filters = listOf("all" to R.string.filter_all, "songs" to R.string.section_tracks,
@@ -6417,11 +6447,14 @@ private fun TextPromptDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
+            val remote = rememberRemoteTextField()
             OutlinedTextField(
                 value = value,
                 onValueChange = { value = it },
                 label = { Text(label) },
                 singleLine = true,
+                readOnly = remote.readOnly,
+                modifier = Modifier.remoteFriendly(remote),
             )
         },
         confirmButton = {

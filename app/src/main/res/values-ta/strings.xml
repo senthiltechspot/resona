@@ -221,6 +221,7 @@
     <string name="startup_loading">உங்கள் இசைத் தொகுப்பு திறக்கப்படுகிறது…</string>
     <string name="startup_failed">இசைத் தொகுப்பைத் திறக்க முடியவில்லை. மீண்டும் முயலவும்.</string>
     <string name="audio_output">ஒலி வெளியீடு · %1$s</string>
+    <string name="output_this_tv">இந்த டிவி</string>
     <string name="cast_devices">Cast சாதனங்கள்</string>
     <string name="cast_unavailable">இந்தச் சாதனத்தில் Cast கிடைக்கவில்லை. கைப்பேசி அல்லது இணைக்கப்பட்ட Bluetooth ஒலிபெருக்கியில் இசையை இயக்கலாம்.</string>
     <string name="output_system_help">கைப்பேசி மற்றும் இணைக்கப்பட்ட ஒலிபெருக்கிகளுக்கு இடையே மாற Android ஒலி வெளியீட்டைத் தேர்ந்தெடுக்கவும். புதிய சாதனங்களை Bluetooth அமைப்புகளில் இணைக்கவும். காரின் இசைச் செயலிகளில் Android Auto கிடைக்கும்.</string>
@@ -310,6 +311,7 @@
     <string name="update_later">பிறகு</string>
     <string name="update_restart">மறுதொடக்கம்</string>
     <string name="video_expand">வீடியோவைப் பெரிதாக்கு</string>
+    <string name="video_fullscreen">முழுத் திரை</string>
     <string name="video_shrink">வீடியோவைச் சிறிதாக்கு</string>
     <string name="admin_manage_library">நூலகத்தை நிர்வகி</string>
     <string name="admin_manage_library_help">இசையைப் பதிவேற்று, இணைப்பிலிருந்து இறக்கு, மீண்டும் ஸ்கேன் செய்</string>

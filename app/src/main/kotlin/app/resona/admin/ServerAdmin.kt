@@ -55,6 +55,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.resona.remoteFriendly
+import app.resona.rememberRemoteTextField
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.resona.R
@@ -201,14 +203,16 @@ private fun ImportCard(client: ResonaServerClient, onLibraryChanged: () -> Unit)
         if (!enabled) {
             Text(stringResource(R.string.admin_import_off), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
+        val linkRemote = rememberRemoteTextField()
         OutlinedTextField(
             value = link,
             onValueChange = { link = it; error = null },
             label = { Text(stringResource(R.string.admin_import_hint)) },
             singleLine = true,
             enabled = enabled,
+            readOnly = linkRemote.readOnly,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().remoteFriendly(linkRemote),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             FilterChip(selected = !video, onClick = { video = false }, label = { Text(stringResource(R.string.mode_music)) })
@@ -320,13 +324,17 @@ fun EditDetailsDialog(client: ResonaServerClient, trackId: String, onDismiss: ()
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(stringResource(R.string.admin_details_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    OutlinedTextField(title, { title = it }, label = { Text(stringResource(R.string.admin_details_title)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(artist, { artist = it }, label = { Text(stringResource(R.string.admin_details_artist)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(album, { album = it }, label = { Text(stringResource(R.string.admin_details_album)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    val titleRemote = rememberRemoteTextField()
+                    OutlinedTextField(title, { title = it }, label = { Text(stringResource(R.string.admin_details_title)) }, singleLine = true, readOnly = titleRemote.readOnly, modifier = Modifier.fillMaxWidth().remoteFriendly(titleRemote))
+                    val artistRemote = rememberRemoteTextField()
+                    OutlinedTextField(artist, { artist = it }, label = { Text(stringResource(R.string.admin_details_artist)) }, singleLine = true, readOnly = artistRemote.readOnly, modifier = Modifier.fillMaxWidth().remoteFriendly(artistRemote))
+                    val albumRemote = rememberRemoteTextField()
+                    OutlinedTextField(album, { album = it }, label = { Text(stringResource(R.string.admin_details_album)) }, singleLine = true, readOnly = albumRemote.readOnly, modifier = Modifier.fillMaxWidth().remoteFriendly(albumRemote))
+                    val yearRemote = rememberRemoteTextField()
                     OutlinedTextField(
                         year, { year = it.filter(Char::isDigit).take(4) },
                         label = { Text(stringResource(R.string.admin_details_year)) }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
+                        readOnly = yearRemote.readOnly, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth().remoteFriendly(yearRemote),
                     )
                     if (edited) {
                         TextButton(enabled = !saving, onClick = {

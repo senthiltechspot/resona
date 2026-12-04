@@ -29,12 +29,19 @@ fun OutputControls() {
     val context = LocalContext.current
     val router = remember { MediaRouter.getInstance(context) }
     var routeName by remember { mutableStateOf(router.selectedRoute.name) }
+    var onDefaultRoute by remember { mutableStateOf(router.selectedRoute.isDefault) }
+    // The system names its built-in route "Phone" even on some TVs.
+    val isTv = app.resona.rememberIsTelevision()
     var showFallback by remember { mutableStateOf(false) }
     var castUnavailable by remember { mutableStateOf(false) }
     DisposableEffect(router) {
         val callback = object : MediaRouter.Callback() {
-            override fun onRouteSelected(router: MediaRouter, route: MediaRouter.RouteInfo) { routeName = route.name }
-            override fun onRouteChanged(router: MediaRouter, route: MediaRouter.RouteInfo) { routeName = router.selectedRoute.name }
+            override fun onRouteSelected(router: MediaRouter, route: MediaRouter.RouteInfo) {
+                routeName = route.name; onDefaultRoute = route.isDefault
+            }
+            override fun onRouteChanged(router: MediaRouter, route: MediaRouter.RouteInfo) {
+                routeName = router.selectedRoute.name; onDefaultRoute = router.selectedRoute.isDefault
+            }
         }
         router.addCallback(MediaRouteSelector.EMPTY, callback, MediaRouter.CALLBACK_FLAG_UNFILTERED_EVENTS)
         onDispose { router.removeCallback(callback) }
@@ -45,7 +52,7 @@ fun OutputControls() {
             if (!SystemOutputSwitcherDialogController.showDialog(context)) showFallback = true
         }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
             Icon(Icons.Default.Speaker, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(stringResource(R.string.audio_output, routeName), Modifier.padding(start = 8.dp).weight(1f), maxLines = 1,
+            Text(stringResource(R.string.audio_output, if (isTv && onDefaultRoute) stringResource(R.string.output_this_tv) else routeName), Modifier.padding(start = 8.dp).weight(1f), maxLines = 1,
                 style = MaterialTheme.typography.labelLarge,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }

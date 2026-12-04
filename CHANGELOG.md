@@ -42,6 +42,13 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
   new password; it works once, for 30 minutes.
 
 ### Fixed
+- **Android TV: the remote no longer gets stuck in text fields.** The keyboard opens only when you
+  press OK on a field (it used to open as soon as a field was reached, trapping the remote there and
+  typing a stray "q"); the arrows move between fields, and closing the keyboard hands Left and Right
+  back to the remote.
+- **Android TV: full-screen video.** Now Playing gains **Full screen** and a **Music / Video**
+  switch for videos, next to Lyrics and Up next. The output reads "This TV" instead of "Phone".
+- **Android app: a song after a video** shows its cover again instead of an empty video box.
 - **Web player: the address follows what plays.** Going back to an earlier video page no longer
   starts that old video and its list, and switching to a song (or continuing one from another
   device) moves the address to Now Playing, so the title and the sound always match.

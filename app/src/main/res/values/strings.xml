@@ -232,6 +232,7 @@
     <string name="startup_loading">Opening your library…</string>
     <string name="startup_failed">Could not open your library. Please try again.</string>
     <string name="audio_output">Output · %1$s</string>
+    <string name="output_this_tv">This TV</string>
     <string name="cast_devices">Cast devices</string>
     <string name="cast_unavailable">Cast is unavailable on this device. You can still play through the phone or connected Bluetooth speakers.</string>
     <string name="output_system_help">Use Android’s media output selector to switch between the phone and connected speakers. Connect new speakers in Bluetooth settings. Android Auto is available through your car’s media apps.</string>
@@ -322,6 +323,7 @@
     <string name="update_later">Later</string>
     <string name="update_restart">Restart</string>
     <string name="video_expand">Expand video</string>
+    <string name="video_fullscreen">Full screen</string>
     <string name="video_shrink">Shrink video</string>
     <string name="admin_manage_library">Manage library</string>
     <string name="admin_manage_library_help">Upload music, import from links, rescan</string>

@@ -32,6 +32,7 @@ import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
 import io.ktor.server.plugins.compression.Compression
+import io.ktor.server.plugins.compression.excludeContentType
 import io.ktor.server.plugins.compression.gzip
 import io.ktor.server.plugins.compression.matchContentType
 import io.ktor.server.plugins.compression.minimumSize
@@ -93,6 +94,9 @@ class ServerApi(
     /** Media-only URL tokens (`?mt=`), so session tokens never appear in URLs. */
     val mediaTokens = MediaTokens()
 
+    /** Open live playback streams (`/api/playback/events`), per user. */
+    internal val playbackHub = PlaybackHub()
+
     val startedAtMs: Long = System.currentTimeMillis()
 
     /** What the dashboard shows about library scans. */
@@ -151,6 +155,8 @@ class ServerApi(
             gzip {
                 minimumSize(1024)
                 matchContentType(ContentType.Application.Json, ContentType.Text.Any, ContentType.Application.JavaScript, ContentType.parse("application/javascript"))
+                // Live playback events must reach the client frame by frame, not in gzip blocks.
+                excludeContentType(ContentType.Text.EventStream)
             }
         }
         application.routing {
@@ -227,7 +233,7 @@ class ServerApi(
         }
         post("/api/auth/logout") {
             val hash = call.currentSessionHash()
-            if (hash != null) store.deleteSession(hash)
+            if (hash != null) { store.deleteSession(hash); playbackHub.closeSession(hash) }
             call.respondJson(HttpStatusCode.OK, jsonOf("ok" to true))
         }
         // Any signed-in user can change their own password; it signs out their other sessions.

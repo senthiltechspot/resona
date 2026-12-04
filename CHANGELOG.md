@@ -5,6 +5,24 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 
 ## [Unreleased]
 
+### Added
+- **Live playback across your devices.** Signed in as the same user on the web player, phones and
+  Android TV, each device now shows what the others play as it happens: "Playing on <device>"
+  (or "Paused on") with the song, progress that moves, and remote controls for play/pause,
+  previous/next and seek, plus **Play here** to move playback over. Starting playback on one device
+  still pauses the other, now within a moment instead of seconds. The server pushes every change
+  over one live connection per device (`/api/playback/events`, authenticated like every other call,
+  never with a token in the URL) that reconnects by itself; with a server or network that can't hold
+  it open, devices fall back to checking now and then. "Continue from <device>" stays for a device
+  that went away.
+
+### Changed
+- **Web player: no more loading-bar flicker.** Playback sync no longer polls the server, and
+  background requests (sync, play history, media-token refresh) never show the top loading bar.
+- **Android app: no polling for playback sync.** The app keeps the live connection only while it is
+  on screen or playing, and saves its position less often (every 30 s, plus at once on play, pause,
+  seek and song change), so it does less in the background than before.
+
 ## [0.2.9]
 
 ### Added

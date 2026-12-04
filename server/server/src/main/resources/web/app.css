@@ -249,7 +249,23 @@
 .sync-bar .sync-text span { color: var(--muted); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sync-bar .btn { flex: none; }
 .sync-bar .sync-close { flex: none; }
-@media (max-width: 640px) { .sync-bar { bottom: calc(var(--playerbar-h, 88px) + 64px); } }
+/* Live: another device plays; its song, moving progress and remote controls. */
+.sync-bar.live { position: fixed; overflow: hidden; border-radius: 16px; padding: 8px 8px 12px 14px; max-width: min(720px, calc(100vw - 32px)); }
+.sync-bar .sync-text span .sync-time { display: inline; font-variant-numeric: tabular-nums; }
+.sync-bar .sync-ctls { display: flex; align-items: center; gap: 2px; flex: none; }
+.sync-bar .sync-ctl { width: 34px; height: 34px; }
+.sync-bar .sync-ctl .ico { color: var(--text); width: 16px; height: 16px; }
+.sync-bar .sync-toggle .ico { width: 20px; height: 20px; }
+.sync-bar .sync-seek { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; cursor: pointer; display: flex; align-items: flex-end; }
+.sync-bar .sync-seek::before { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--line); }
+.sync-bar .sync-fill { position: relative; height: 3px; width: 0; background: var(--accent); transition: width .5s linear; }
+.sync-bar .sync-seek.readonly { cursor: default; }
+.sync-bar .sync-seek:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 640px) {
+  .sync-bar { bottom: calc(var(--playerbar-h, 88px) + 64px); }
+  .sync-bar.live { flex-wrap: wrap; }
+  .sync-bar.live .sync-text { flex: 1 1 60%; }
+}
 .hist-remove { opacity: 0; }
 .hist-row:hover .hist-remove, .hist-remove:focus-visible { opacity: 1; }
 .hist-more { margin: 20px 0; align-self: flex-start; }

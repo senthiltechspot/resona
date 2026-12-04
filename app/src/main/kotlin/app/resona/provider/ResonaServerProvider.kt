@@ -24,7 +24,10 @@ import app.resona.core.provider.ProviderPage
 import app.resona.core.provider.ProviderResult
 import app.resona.core.provider.PlaybackDevice
 import app.resona.core.provider.PlaybackSaveOutcome
-import app.resona.core.provider.PlaybackSyncProvider
+import app.resona.core.provider.PlaybackEvent
+import app.resona.core.provider.PlaybackPushProvider
+import app.resona.core.provider.PlaybackPushUnsupportedException
+import app.resona.core.provider.RemotePlaybackAction
 import app.resona.core.provider.ScrobbleProvider
 import app.resona.core.provider.SyncedPlayback
 import kotlinx.serialization.json.Json
@@ -41,6 +44,9 @@ import app.resona.server.ResonaServerHttpException
 import app.resona.server.ServerAlbum
 import app.resona.server.ServerTrack
 import java.io.IOException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,7 +63,7 @@ class ResonaServerProvider(
     override val accountId: ProviderAccountId,
     override val displayName: String,
     private val device: () -> PlaybackDevice = { PlaybackDevice("android-unknown-device", "Android") },
-) : MusicProvider, ArtworkProvider, LyricsProvider, ArtistProvider, ScrobbleProvider, PlaybackSyncProvider {
+) : MusicProvider, ArtworkProvider, LyricsProvider, ArtistProvider, ScrobbleProvider, PlaybackPushProvider {
 
     override val id = ProviderId("resona_server")
 
@@ -197,17 +203,72 @@ class ResonaServerProvider(
     }
 
     override suspend fun syncedPlayback(): ProviderResult<SyncedPlayback?> = guarded {
-        val obj = client.playback() ?: return@guarded null
-        SyncedPlayback(
-            deviceId = obj.text("deviceId").orEmpty(),
-            deviceName = obj.text("deviceName"),
-            trackId = obj.text("trackId"),
-            positionMs = obj.number("positionMs") ?: 0,
-            playing = (obj["playing"] as? JsonPrimitive)?.booleanOrNull ?: false,
-            queue = (obj["queue"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.text("id") },
-            queueIndex = (obj.number("queueIndex") ?: 0).toInt(),
-            updatedAtMs = obj.number("updatedAtMs") ?: 0,
+        client.playback()?.toSyncedPlayback()
+    }
+
+    /** A saved state as the server sends it (GET and the live stream): ids, plus the song for display. */
+    private fun JsonObject.toSyncedPlayback(): SyncedPlayback {
+        val track = get("track") as? JsonObject
+        return SyncedPlayback(
+            deviceId = text("deviceId").orEmpty(),
+            deviceName = text("deviceName"),
+            trackId = text("trackId"),
+            positionMs = number("positionMs") ?: 0,
+            playing = (get("playing") as? JsonPrimitive)?.booleanOrNull ?: false,
+            queue = (get("queue") as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.text("id") },
+            queueIndex = (number("queueIndex") ?: 0).toInt(),
+            updatedAtMs = number("updatedAtMs") ?: 0,
+            title = track?.text("title"),
+            artist = track?.text("artistName"),
+            durationMs = track?.number("durationMs") ?: 0,
         )
+    }
+
+    override fun playbackEvents(): Flow<PlaybackEvent> {
+        val d = device()
+        return client.playbackEvents(d.id, d.name)
+            .mapNotNull { e ->
+                val time = e.data.number("serverTimeMs") ?: 0
+                when (e.name) {
+                    "state" -> PlaybackEvent.State((e.data["state"] as? JsonObject)?.toSyncedPlayback(), time)
+                    "devices" -> PlaybackEvent.Devices(
+                        (e.data["devices"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.text("deviceId") }.toSet(),
+                        time,
+                    )
+                    "command" -> RemotePlaybackAction.of(e.data.text("action"))?.let {
+                        PlaybackEvent.Command(it, e.data.number("positionMs"), e.data.text("fromDeviceName"))
+                    }
+                    "ping", "hello" -> PlaybackEvent.Ping(time)
+                    else -> null
+                }
+            }
+            .catch { t ->
+                if (t is ResonaServerHttpException && (t.status == 404 || t.status == 405)) throw PlaybackPushUnsupportedException()
+                if (t is ResonaServerHttpException && t.status == 401) _connection.value = ProviderConnection.AuthenticationRequired
+                throw t
+            }
+    }
+
+    override suspend fun sendPlaybackCommand(targetDeviceId: String, action: RemotePlaybackAction, positionMs: Long?): ProviderResult<Unit> {
+        val d = device()
+        return try {
+            client.playbackCommand(
+                buildJsonObject {
+                    put("deviceId", JsonPrimitive(d.id))
+                    put("deviceName", JsonPrimitive(d.name))
+                    put("targetDeviceId", JsonPrimitive(targetDeviceId))
+                    put("action", JsonPrimitive(action.wire))
+                    positionMs?.let { put("positionMs", JsonPrimitive(it)) }
+                },
+            )
+            ProviderResult.Success(Unit)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: ResonaServerHttpException) {
+            if (e.status == 409) ProviderResult.Failure(ProviderFailure.Unavailable) else failure(e)
+        } catch (t: Throwable) {
+            failure(t)
+        }
     }
 
     override suspend fun savePlayback(state: SyncedPlayback, since: Long, takeover: Boolean): ProviderResult<PlaybackSaveOutcome> {

@@ -307,6 +307,10 @@
     <string name="sync_continue">தொடர்</string>
     <string name="sync_dismiss">மூடு</string>
     <string name="sync_other_device">வேறு சாதனம்</string>
+    <string name="sync_paused_on">%1$s இல் இடைநிறுத்தப்பட்டது</string>
+    <string name="sync_device_offline">%1$s இணைப்பில் இல்லை</string>
+    <string name="sync_remote_failed">%1$s ஐ அடைய முடியவில்லை</string>
+    <string name="sync_seek_on">%1$s இல் நகர்த்து</string>
     <string name="update_ready">புதுப்பிப்பு பதிவிறக்கப்பட்டது. புதிய பதிப்பைப் பயன்படுத்த Resona-வை மறுதொடக்கம் செய்யவும்.</string>
     <string name="update_later">பிறகு</string>
     <string name="update_restart">மறுதொடக்கம்</string>

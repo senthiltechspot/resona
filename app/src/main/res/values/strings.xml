@@ -319,6 +319,10 @@
     <string name="sync_continue">Continue</string>
     <string name="sync_dismiss">Dismiss</string>
     <string name="sync_other_device">another device</string>
+    <string name="sync_paused_on">Paused on %1$s</string>
+    <string name="sync_device_offline">%1$s is offline</string>
+    <string name="sync_remote_failed">Couldn\'t reach %1$s</string>
+    <string name="sync_seek_on">Seek on %1$s</string>
     <string name="update_ready">Update downloaded. Restart Resona to use the new version.</string>
     <string name="update_later">Later</string>
     <string name="update_restart">Restart</string>

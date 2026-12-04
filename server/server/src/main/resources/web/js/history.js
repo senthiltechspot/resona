@@ -25,11 +25,11 @@ const PlayHistory = (() => {
     if (!c.id) {
       if (c.playedMs < MIN_MS && !c.completed) return;
       c.creating = true;
-      const res = await R.post('/api/history', body(c));
+      const res = await R.quiet.post('/api/history', body(c));
       c.creating = false;
       if (res.ok && res.data) c.id = res.data.id;
     } else {
-      R.post('/api/history', body(c));
+      R.quiet.post('/api/history', body(c));
     }
     c.sentAt = Date.now();
   }

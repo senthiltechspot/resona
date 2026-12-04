@@ -110,6 +110,10 @@ data class SyncedPlayback(
     val queueIndex: Int,
     /** Server time of the save (UTC epoch ms). */
     val updatedAtMs: Long = 0,
+    /** The current song as the server describes it, for showing it on other devices. */
+    val title: String? = null,
+    val artist: String? = null,
+    val durationMs: Long = 0,
 )
 
 sealed interface PlaybackSaveOutcome {
@@ -124,6 +128,46 @@ interface PlaybackSyncProvider : MusicProvider {
     suspend fun syncedPlayback(): ProviderResult<SyncedPlayback?>
     /** [since] is the updatedAtMs of this device's last save; [takeover] when playback starts here. */
     suspend fun savePlayback(state: SyncedPlayback, since: Long, takeover: Boolean): ProviderResult<PlaybackSaveOutcome>
+}
+
+/** A remote-control command for another of the user's devices. */
+enum class RemotePlaybackAction(val wire: String) {
+    Play("play"), Pause("pause"), Next("next"), Previous("previous"), Seek("seek");
+
+    companion object {
+        fun of(wire: String?): RemotePlaybackAction? = entries.firstOrNull { it.wire == wire }
+    }
+}
+
+/** What the live playback stream pushes. */
+sealed interface PlaybackEvent {
+    /** The user's saved playback changed (or, first on every connect, what it is now). */
+    data class State(val state: SyncedPlayback?, val serverTimeMs: Long) : PlaybackEvent
+
+    /** Which of the user's devices have the stream open now. */
+    data class Devices(val deviceIds: Set<String>, val serverTimeMs: Long) : PlaybackEvent
+
+    /** Another device asks this one to play, pause, skip or seek. */
+    data class Command(val action: RemotePlaybackAction, val positionMs: Long?, val fromDeviceName: String?) : PlaybackEvent
+
+    /** Keep-alive; carries the server clock. */
+    data class Ping(val serverTimeMs: Long) : PlaybackEvent
+}
+
+/** The server has no live playback stream (an older version): read the state now and then instead. */
+class PlaybackPushUnsupportedException : RuntimeException("live playback stream not available")
+
+/** Live playback across devices: a pushed stream of [PlaybackEvent]s plus remote control. */
+interface PlaybackPushProvider : PlaybackSyncProvider {
+    /**
+     * Opens the stream (cold): emits until the server ends it (completes) or the connection fails
+     * (throws; [PlaybackPushUnsupportedException] when the server has no stream). The caller
+     * reconnects. Cancelling the collector closes the connection.
+     */
+    fun playbackEvents(): kotlinx.coroutines.flow.Flow<PlaybackEvent>
+
+    /** Sends [action] to [targetDeviceId]; fails with [ProviderFailure.Unavailable] when that device is offline. */
+    suspend fun sendPlaybackCommand(targetDeviceId: String, action: RemotePlaybackAction, positionMs: Long? = null): ProviderResult<Unit>
 }
 
 fun MusicProvider.supports(capability: ProviderCapabilities.() -> Capability): Boolean =

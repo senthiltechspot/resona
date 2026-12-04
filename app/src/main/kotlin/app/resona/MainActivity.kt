@@ -1617,30 +1617,8 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
         session.dismiss()
         playLibrary(rows, index, session.resumePositionMs(state, row.durationMs))
     }
-    var wasPlayingForSync by remember { mutableStateOf(false) }
-    LaunchedEffect(syncSession, isPlaying) {
-        val session = syncSession ?: return@LaunchedEffect
-        if (isPlaying) {
-            wasPlayingForSync = true
-            session.onPlaybackStarted()
-            while (true) {
-                kotlinx.coroutines.delay(10_000)
-                session.save()
-            }
-        } else if (wasPlayingForSync) {
-            wasPlayingForSync = false
-            session.save()
-        }
-    }
-    val playingForPoll by androidx.compose.runtime.rememberUpdatedState(isPlaying)
-    LaunchedEffect(syncSession) {
-        val session = syncSession ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(1_500)
-        while (true) {
-            runCatching { session.poll(playingForPoll) }
-            kotlinx.coroutines.delay(if (playingForPoll) 8_000 else 20_000)
-        }
-    }
+    // Saves, the live stream and remote control: see LivePlaybackSync.
+    app.resona.playback.LivePlaybackSync(syncSession, provider, controller, isPlaying)
 
     fun persistControllerQueue() {
         val player = controller ?: return
@@ -1841,11 +1819,9 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
             bottomBar = {
                 Column {
                     syncBar?.let { bar ->
-                        PlaybackSyncBar(
-                            bar,
-                            onAccept = { continueHere(bar.state) },
-                            onDismiss = { syncSession?.dismiss() },
-                        )
+                        syncSession?.let { session ->
+                            app.resona.playback.RemotePlaybackBar(bar, session, onPlayHere = { continueHere(bar.state) }, isTv = isTv)
+                        }
                     }
                     // TV shows what's playing in the rail instead; height is the scarce axis there.
                     if (!isTv) nowPlaying?.let { np ->
@@ -6197,37 +6173,6 @@ data class NowPlaying(
     /** Container-level mime of the playing track (e.g. `video/mp4`); null when unknown. */
     val mimeType: String? = null,
 )
-
-/** "Playing on <device> · Play here" / "Continue from <device> · Continue", above the mini player. */
-@Composable
-private fun PlaybackSyncBar(bar: app.resona.playback.SyncBar, onAccept: () -> Unit, onDismiss: () -> Unit) {
-    val device = bar.state.deviceName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.sync_other_device)
-    val elsewhere = bar is app.resona.playback.SyncBar.PlayingElsewhere
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.secondaryContainer).padding(start = 14.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(20.dp),
-            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-        )
-        Text(
-            stringResource(if (elsewhere) R.string.sync_playing_on else R.string.sync_continue_from, device),
-            Modifier.weight(1f).padding(horizontal = 10.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        TextButton(onClick = onAccept) {
-            Text(stringResource(if (elsewhere) R.string.sync_play_here else R.string.sync_continue), fontWeight = FontWeight.Bold)
-        }
-        IconButton(onClick = onDismiss) {
-            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.sync_dismiss), modifier = Modifier.size(18.dp))
-        }
-    }
-}
 
 @Composable
 private fun MiniPlayer(

@@ -2,7 +2,13 @@ package app.resona.server
 
 import app.resona.core.provider.net.HttpOptions
 import app.resona.core.provider.net.applyHttpOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -11,14 +17,17 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Client-side DTOs for the Resona Server API. Mirrors `server:shared` shapes — the client cannot
@@ -162,6 +171,8 @@ class ResonaServerClient(
         /** Refresh a media token when less than this much of its life is left. */
         private const val MEDIA_TOKEN_REFRESH_MS = 60 * 60 * 1000L
         private val sharedAuthLocks = ConcurrentHashMap<String, Mutex>()
+        /** Three missed pings (the server sends one every ~20 s) and the stream is dead. */
+        private const val STREAM_READ_TIMEOUT_S = 70L
 
         /** POST /api/auth/login; throws [ResonaServerHttpException] or [ResonaCleartextNotAllowedException]. */
         suspend fun login(
@@ -385,6 +396,79 @@ class ResonaServerClient(
      * [ResonaServerHttpException] 409 (body names the other device) when another device took over.
      */
     suspend fun savePlayback(body: JsonObject): Long? = sendJson("PUT", "/api/playback", body)?.long("updatedAtMs")
+
+    /** One frame of the live playback stream: its event name and JSON data. */
+    data class ServerEvent(val name: String, val data: JsonObject)
+
+    /**
+     * `GET /api/playback/events` (Server-Sent Events): the user's live playback, pushed. The
+     * session goes in the Authorization header as for every call; the query carries only this
+     * device's id and name. Emits until the server ends the stream (completes) or the connection
+     * drops (throws). The server pings every ~20 s, so a read that waits longer than
+     * [STREAM_READ_TIMEOUT_S] means the connection is dead. Cancelling closes the connection.
+     */
+    fun playbackEvents(deviceId: String, deviceName: String): Flow<ServerEvent> = callbackFlow {
+        checkTransportAllowed()
+        val url = buildUrl("/api/playback/events", listOf("deviceId" to deviceId, "deviceName" to deviceName))
+        val stream = http.newBuilder().callTimeout(0, TimeUnit.SECONDS).readTimeout(STREAM_READ_TIMEOUT_S, TimeUnit.SECONDS).build()
+        val current = AtomicReference<Call?>(null)
+        val reader = launch(Dispatchers.IO) {
+            try {
+                fun open(token: String): Response {
+                    val call = stream.newCall(
+                        Request.Builder().url(url).header("Authorization", "Bearer $token").header("Accept", "text/event-stream").build(),
+                    )
+                    current.set(call)
+                    return call.execute()
+                }
+                var token = ensureToken()
+                var response = open(token)
+                if (response.code == 401 && password.isNotBlank()) {
+                    response.close()
+                    sharedTokens.remove(sessionKey, token)
+                    token = authenticate(force = true)
+                    response = open(token)
+                }
+                response.use { r ->
+                    // The body may name a device or say why; never the token, so it's safe to keep.
+                    if (!r.isSuccessful) throw ResonaServerHttpException(r.code, null)
+                    val source = r.body?.source() ?: throw ResonaServerHttpException(r.code, "empty body")
+                    var event = "message"
+                    val data = StringBuilder()
+                    while (isActive) {
+                        val line = source.readUtf8Line() ?: break
+                        when {
+                            line.isEmpty() -> {
+                                if (data.isNotEmpty()) {
+                                    (runCatching { Json.parseToJsonElement(data.toString()) }.getOrNull() as? JsonObject)
+                                        ?.let { send(ServerEvent(event, it)) }
+                                }
+                                event = "message"
+                                data.setLength(0)
+                            }
+                            line.startsWith("event:") -> event = line.substring(6).trim()
+                            line.startsWith("data:") -> data.append(line.substring(5).trim())
+                            else -> Unit // comments and fields this client doesn't use
+                        }
+                    }
+                }
+                channel.close()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                channel.close(t)
+            }
+        }
+        awaitClose {
+            current.get()?.cancel()
+            reader.cancel()
+        }
+    }
+
+    /** `POST /api/playback/command`: remote control of another of the user's devices (409 when it's offline). */
+    suspend fun playbackCommand(body: JsonObject) {
+        sendJson("POST", "/api/playback/command", body)
+    }
 
     // --- admin: account, track details, adding music --------------------------------------------
 

@@ -91,6 +91,15 @@ const RESONA = (() => {
   const post = (p, b, raw) => request('POST', p, b, raw);
   const put = (p, b) => request('PUT', p, b);
   const del = (p) => request('DELETE', p);
+  /**
+   * Background requests (playback sync, play history, token refresh) never show the top bar: only
+   * what the user asked for does.
+   */
+  const quiet = {
+    get: (p) => send('GET', p),
+    post: (p, b) => send('POST', p, b),
+    put: (p, b) => send('PUT', p, b),
+  };
   const errorOf = (res, fallback) => (res && res.data && res.data.error) || fallback;
 
   /** Raw-body upload with progress (fetch can't report upload progress). */
@@ -129,7 +138,7 @@ const RESONA = (() => {
   async function refreshMediaToken() {
     loadSavedMediaToken();
     const before = media;
-    const res = await request('GET', '/api/auth/media-token' + (media ? '?current=' + encodeURIComponent(media) : ''));
+    const res = await send('GET', '/api/auth/media-token' + (media ? '?current=' + encodeURIComponent(media) : ''));
     if (res.ok && res.data) {
       media = res.data.token;
       store.set(MEDIA_KEY, JSON.stringify({ token: media, exp: res.data.expiresAtMs }));
@@ -517,7 +526,7 @@ const RESONA = (() => {
 
   return {
     token, user, setSession, clearSession, signOut,
-    request, get, post, put, del, upload, errorOf,
+    request, get, post, put, del, quiet, upload, errorOf,
     grabFrame, snapshot, streamUrl, artUrl, trackArt, albumCoverUrl, subtitleUrl, isVideo, refreshMediaToken, loadSavedMediaToken, mediaToken,
     fmtTime, fmtLong, fmtBytes, timeAgo, fmtDate, fmtDateTime, formatOf, deviceName, device,
     el, append, clear, icon, iconButton, artwork, artworkGradientIndex, skeletonGrid, skeletonRows,

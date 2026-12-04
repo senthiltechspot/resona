@@ -108,6 +108,7 @@ const VideoView = (() => {
     const upList = R.el('div', 'vup-list');
     const aside = R.el('aside', 'vup', [R.el('div', 'section-head', [R.el('h2', null, 'Up next'), R.el('label', 'vswitch', ['Autoplay', autoplay])]), upList]);
     v.append(R.el('div', 'vpage', [R.el('div', 'vmain', [shell, info, keys]), aside]));
+    Player.showVideo(); // back from the background: the picture takes over from the sound-only player
 
     // --- state wiring --------------------------------------------------------------------------
     const main = document.getElementById('main');

@@ -15,7 +15,14 @@ const Player = (() => {
   function on(event, fn) { (listeners[event] = listeners[event] || []).push(fn); return () => { listeners[event] = listeners[event].filter((f) => f !== fn); }; }
   function emit(event, data) { (listeners[event] || []).forEach((fn) => { try { fn(data); } catch (e) { console.error(e); } }); }
 
-  const media = () => (s.current && R.isVideo(s.current) ? video : audio);
+  // A video plays through <video> while it can be seen. Mobile browsers (Chrome on Android, Safari)
+  // pause <video> when the tab is hidden or the phone locks, but keep <audio> going — so while the
+  // page is hidden, or the video isn't on screen when the next one starts, its sound plays through
+  // <audio> instead (`s.viaAudio`), and switches back to the picture when it's visible again.
+  s.viaAudio = false;
+  const media = () => (s.current && R.isVideo(s.current) && !s.viaAudio ? video : audio);
+  /** Whether the shared <video> element is on screen (the video page or the Video tab). */
+  const videoOnScreen = () => video.isConnected && !!video.closest('#view') && !video.classList.contains('hidden');
   const current = () => s.current;
   const isPlaying = () => !!s.current && !media().paused;
   const positionMs = () => (s.current ? media().currentTime * 1000 : 0);
@@ -87,11 +94,19 @@ const Player = (() => {
     if (!track) return;
     s.current = track;
     audio.pause(); video.pause();
-    if (R.isVideo(track)) {
+    if (R.isVideo(track) && document.visibilityState === 'hidden') {
+      // Started while the screen is off (the queue moved on): sound only, picture when visible.
+      s.viaAudio = true;
+      video.src = R.streamUrl(track);
+      audio.src = R.streamUrl(track);
+      if (autoplay) audio.play().catch(() => {});
+    } else if (R.isVideo(track)) {
+      s.viaAudio = false;
       audio.removeAttribute('src'); audio.load();
       video.src = R.streamUrl(track);
       if (autoplay) video.play().catch(() => {});
     } else {
+      s.viaAudio = false;
       video.removeAttribute('src'); video.load();
       audio.src = R.streamUrl(track);
       if (autoplay) audio.play().catch(() => {});
@@ -291,6 +306,7 @@ const Player = (() => {
       video.classList.remove('hidden');
       video.controls = false;
       box.append(video);
+      showVideo();
       video.addEventListener('click', toggle);
       npCleanup.push(() => video.removeEventListener('click', toggle));
       body.append(box);
@@ -444,6 +460,7 @@ const Player = (() => {
       m.addEventListener('ended', () => { if (s.autoAdvance && !s.autoAdvance()) { updatePlayButton(); emit('ended'); return; } next(true); });
       m.addEventListener('error', () => { if (s.current && m.getAttribute('src')) R.toast('Couldn’t play “' + s.current.title + '”', true); });
     }
+    wireBackgroundPlayback();
     if ('mediaSession' in navigator) {
       const ms = navigator.mediaSession;
       const set = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) { /* unsupported */ } };
@@ -453,6 +470,52 @@ const Player = (() => {
     }
     renderBar();
   }
+  /** Moves a playing video's sound onto <audio> (page hidden) or back onto <video> (visible). */
+  function handOff(toAudio) {
+    const t = s.current;
+    if (!t || !R.isVideo(t) || s.viaAudio === toAudio) return;
+    const from = toAudio ? video : audio;
+    const to = toAudio ? audio : video;
+    const at = from.currentTime || 0;
+    // Chrome may already have paused the video by the time the page is reported hidden, so use
+    // whether it was playing just before.
+    const playing = toAudio ? s.videoWasPlaying : !audio.paused;
+    s.viaAudio = toAudio;
+    s.handingOff = true;
+    from.pause();
+    if (toAudio) audio.src = R.streamUrl(t);
+    to.playbackRate = from.playbackRate || 1;
+    const go = () => {
+      try { to.currentTime = at; } catch (e) { /* not seekable yet */ }
+      if (playing) to.play().catch(() => {});
+      s.handingOff = false;
+      updatePlayButton();
+    };
+    if (to.readyState >= 1) go(); else to.addEventListener('loadedmetadata', go, { once: true });
+    if (!toAudio) { audio.removeAttribute('src'); audio.load(); }
+  }
+  function wireBackgroundPlayback() {
+    // Track the video's real state while visible; a pause the browser forces on hide comes after.
+    video.addEventListener('play', () => { if (document.visibilityState === 'visible') s.videoWasPlaying = true; });
+    video.addEventListener('pause', () => {
+      if (document.visibilityState === 'visible' && !s.handingOff) s.videoWasPlaying = false;
+      // Paused by the browser because the page went to the background: keep the sound going.
+      else if (document.visibilityState === 'hidden' && s.videoWasPlaying && !s.viaAudio) handOff(true);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        if (s.current && R.isVideo(s.current) && !s.viaAudio && (s.videoWasPlaying || !video.paused)) {
+          s.videoWasPlaying = true;
+          handOff(true);
+        }
+      } else if (s.viaAudio && videoOnScreen()) {
+        handOff(false);
+      }
+    });
+  }
+  /** Called by the video page when it shows the <video>: brings the picture back if needed. */
+  function showVideo() { if (s.viaAudio && document.visibilityState === 'visible') handOff(false); }
+
   function localStorageGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function localStorageSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } }
 
@@ -483,6 +546,6 @@ const Player = (() => {
     queueState, resumeAt,
     wire, playList, cue, toggle, next, prev, seekTo, current, isPlaying, positionMs, durationMs,
     on, parseLrc, activeLine, setLyrics, lyrics: () => s.lyrics, renderNowPlaying, leaveNowPlaying, media,
-    upcoming, jumpTo, switchTo, justSwitched: () => Date.now() - (s.switchedAt || 0) < 4000, setAutoAdvance: (fn) => { s.autoAdvance = fn; },
+    upcoming, jumpTo, switchTo, showVideo, justSwitched: () => Date.now() - (s.switchedAt || 0) < 4000, setAutoAdvance: (fn) => { s.autoAdvance = fn; },
   };
 })();

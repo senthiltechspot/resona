@@ -5,6 +5,14 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 
 ## [Unreleased]
 
+## [0.2.7]
+
+### Fixed
+- **Web player: videos keep playing in the background.** Mobile browsers pause a video when you
+  switch apps or lock the phone, so the player now hands its sound to an audio stream at the same
+  position, then switches back to the picture when you return to the Video tab. Songs were not
+  affected.
+
 ## [0.2.6]
 
 ### Added

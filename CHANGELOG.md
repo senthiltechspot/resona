@@ -29,6 +29,10 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
   Windows too.
 - **Desktop app on Linux:** desktops without a system tray get a small Resona Server window
   instead; servers without a display run without either, as before.
+- **One look everywhere.** The Android app's icon, splash screen, TV banner and playback
+  notification now use the same green sound-bars mark as Resona Server and the web player (with a
+  themed icon on Android 13+). The web player and dashboard gain a matching browser and home-screen
+  icon.
 
 ### Added
 - **Forgot a username or password?** The sign-in page explains how to get a one-time recovery

@@ -1,15 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android TV launcher banner (320x180dp): the launcher glyph beside the wordmark on the brand colour. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="320dp"
     android:height="180dp"
     android:viewportWidth="320"
     android:viewportHeight="180">
     <path android:fillColor="#07110F" android:pathData="M0,0h320v180h-320z" />
-    <group android:translateX="28" android:translateY="54" android:scaleX="1.5" android:scaleY="1.5">
-        <path
-            android:fillColor="#6EE7C7"
-            android:pathData="M12,14c0,-2.2 1.8,-4 4,-4h13c5,0 9,4 9,9s-4,9 -9,9h-5l10,10h-7l-10,-10v10h-5zM18,16v6h11c1.7,0 3,-1.3 3,-3s-1.3,-3 -3,-3z" />
+    <!-- The app icon: sound bars on the brand gradient. -->
+    <path android:pathData="M42,54h44a14,14 0 0,1 14,14v44a14,14 0 0,1 -14,14h-44a14,14 0 0,1 -14,-14v-44a14,14 0 0,1 14,-14z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="28" android:startY="54" android:endX="100" android:endY="126">
+                <item android:offset="0" android:color="#FF5BF29B" />
+                <item android:offset="1" android:color="#FF0FA968" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <group android:translateX="40" android:translateY="66" android:scaleX="2" android:scaleY="2">
+        <path android:strokeColor="#07110F" android:strokeWidth="2.4" android:strokeLineCap="round"
+            android:pathData="M4,14v-4M8,18V6M12,15V9M16,20V4M20,14v-4" />
     </group>
     <!-- "Resona" set as plain strokes so the banner needs no font. -->
     <path

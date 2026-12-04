@@ -1,11 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Android 7 launcher icon (8+ uses the adaptive icon in drawable-v26): the Resona sound bars on
+     the brand gradient, in a rounded square. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="48dp"
     android:height="48dp"
     android:viewportWidth="48"
     android:viewportHeight="48">
-    <path android:fillColor="#07110F" android:pathData="M0,0h48v48h-48z" />
-    <path
-        android:fillColor="#6EE7C7"
-        android:pathData="M12,14c0,-2.2 1.8,-4 4,-4h13c5,0 9,4 9,9s-4,9 -9,9h-5l10,10h-7l-10,-10v10h-5zM18,16v6h11c1.7,0 3,-1.3 3,-3s-1.3,-3 -3,-3z" />
+    <path android:pathData="M12,2h24a10,10 0 0,1 10,10v24a10,10 0 0,1 -10,10h-24a10,10 0 0,1 -10,-10v-24a10,10 0 0,1 10,-10z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="0" android:endX="48" android:endY="48">
+                <item android:offset="0" android:color="#FF5BF29B" />
+                <item android:offset="1" android:color="#FF0FA968" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <group android:translateX="9.6" android:translateY="9.6" android:scaleX="1.2" android:scaleY="1.2">
+        <path android:strokeColor="#07110F" android:strokeWidth="2.4" android:strokeLineCap="round" android:pathData="M4,14v-4M8,18V6M12,15V9M16,20V4M20,14v-4" />
+    </group>
 </vector>

@@ -102,6 +102,7 @@ fun rememberArtworkAmbient(url: String?): ImageBitmap? {
  * once when paused), shrunk to a few pixels, and hands it to [onFrame]. Nothing is kept or sent
  * anywhere; it only feeds [AmbientBackdrop].
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun VideoFrameSampler(view: PlayerView?, player: Player, onFrame: (ImageBitmap) -> Unit) {
     LaunchedEffect(view, player) {

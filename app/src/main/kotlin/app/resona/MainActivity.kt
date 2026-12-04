@@ -2303,6 +2303,7 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
  * [onFullscreen], its controls show a full-screen button ([fullscreen] picks its icon). [onView]
  * hands out the view so the ambient backdrop can sample its frames.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 private fun VideoPlayerSurface(
     controller: MediaController,

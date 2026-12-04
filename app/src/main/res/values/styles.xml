@@ -11,7 +11,7 @@
          icon on the brand colour, not a blank rectangle. -->
     <style name="Theme.Resona.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">#07110F</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
         <item name="postSplashScreenTheme">@style/Theme.Resona</item>
     </style>
 </resources>

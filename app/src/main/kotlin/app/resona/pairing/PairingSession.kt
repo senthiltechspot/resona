@@ -115,11 +115,13 @@ class PairingHost(
             }
             _state.value = HostState.SigningIn(phoneName, describe(account))
             val failure = signIn(account)
-            reply(output, ok = failure == null, reason = if (failure == null) null else "sign-in", message = failure)
             if (failure == null) {
+                // Signed in before the phone hears so: anything waiting on the phone's side sees it.
                 _state.value = HostState.SignedIn
+                runCatching { reply(output, ok = true) }
                 return true
             }
+            reply(output, ok = false, reason = "sign-in", message = failure)
             lastError = failure
         } catch (e: PairingException) {
             if (e.error == PairingError.Protocol) failures++

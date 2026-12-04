@@ -114,6 +114,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
@@ -257,6 +258,22 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     /** Google Play in-app updates (Play installs only); created in onCreate. */
     private lateinit var updates: app.resona.update.InAppUpdates
 
+    /**
+     * A TV's "Sign in with your phone" QR code opened from the camera app. A link can come from any
+     * app or web page, so it never counts as proof of the TV on screen: the code is still typed.
+     */
+    private var pairLink by mutableStateOf<app.resona.pairing.PairingTarget?>(null)
+
+    private fun readPairLink(intent: android.content.Intent?) {
+        if (intent?.action != android.content.Intent.ACTION_VIEW) return
+        app.resona.pairing.PairingTarget.parse(intent.data?.toString().orEmpty())?.let { pairLink = it.copy(secret = null) }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        readPairLink(intent)
+    }
+
     override fun onResume() {
         super.onResume()
         updates.resume()
@@ -273,6 +290,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         super.onCreate(savedInstanceState)
         updates = app.resona.update.InAppUpdates(this)
         updates.check()
+        if (savedInstanceState == null) readPairLink(intent)
         setContent {
             ResonaTheme(darkTheme = true) { TvFocusHighlight {
                 // MaterialTheme alone does not set LocalContentColor — only a Surface does. Without
@@ -340,6 +358,22 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                         })
                     }
                     app.resona.update.InAppUpdateBanner(updates, Modifier.align(Alignment.TopCenter))
+                    pairLink?.let { link ->
+                        if (!ready) return@let
+                        if (account == null || provider == null) {
+                            val context = androidx.compose.ui.platform.LocalContext.current
+                            val message = stringResource(R.string.pair_phone_not_signed_in)
+                            LaunchedEffect(link) {
+                                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                                pairLink = null
+                            }
+                        } else {
+                            val paired by androidx.compose.runtime.produceState<Result<app.resona.pairing.PairedAccount?>?>(null, link) {
+                                value = Result.success(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dependencies.accountManager.exportForPairing() })
+                            }
+                            paired?.let { app.resona.pairing.SignInTvScreen(account = it.getOrNull(), initial = link, onClose = { pairLink = null }) }
+                        }
+                    }
                     }
                 }
             } }
@@ -440,8 +474,39 @@ private fun AccountSetupScreen(
     }
     val all = descriptors.ifEmpty { listOf(fallback) }
     var chosen by remember { mutableStateOf<SetupChoice?>(null) }
-    // System back / back gesture returns to the provider list from the credential step.
+    // A TV starts with "Sign in with your phone": typing a server and password with a remote is slow.
+    val isTv = rememberIsTelevision()
+    var withPhone by rememberSaveable { mutableStateOf(isTv) }
+    // System back / back gesture returns to the provider list from the credential step, and on a
+    // TV from the provider list to "Sign in with your phone".
     BackHandler(enabled = chosen != null) { chosen = null }
+    BackHandler(enabled = chosen == null && isTv && !withPhone) { withPhone = true }
+
+    if (withPhone) {
+        var signedIn by remember { mutableStateOf<AccountRecord?>(null) }
+        androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            app.resona.pairing.TvPhoneSignIn(
+                signIn = { paired ->
+                    val blueprint = Blueprint(
+                        providerId = app.resona.core.model.ProviderId(paired.providerId),
+                        baseUrl = paired.baseUrl,
+                        username = paired.username,
+                        secret = paired.secret,
+                        allowCleartext = paired.allowCleartext,
+                        extras = paired.extras,
+                    )
+                    when (val result = onSignIn(blueprint)) {
+                        is SignInResult.Success -> { signedIn = result.record; null }
+                        is SignInResult.Failed -> result.reason
+                        is SignInResult.InvalidInput -> result.reason
+                    }
+                },
+                onSignedIn = { signedIn?.let(onSignedIn) },
+                onUseRemote = { withPhone = false },
+            )
+        }
+        return
+    }
 
     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         androidx.compose.animation.AnimatedContent(
@@ -5625,6 +5690,13 @@ private fun SettingsScreen(
     val serverClient = (provider as? app.resona.provider.ResonaServerProvider)?.client
     val isServerAdmin = rememberIsServerAdmin(provider)
     var showManageLibrary by remember { mutableStateOf(false) }
+    var showSignInTv by remember { mutableStateOf(false) }
+    if (showSignInTv) {
+        val paired by androidx.compose.runtime.produceState<Result<app.resona.pairing.PairedAccount?>?>(null) {
+            value = Result.success(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dependencies.accountManager.exportForPairing() })
+        }
+        paired?.let { app.resona.pairing.SignInTvScreen(account = it.getOrNull(), initial = null, onClose = { showSignInTv = false }) }
+    }
     if (showManageLibrary && serverClient != null) {
         app.resona.admin.ManageLibraryScreen(
             client = serverClient,
@@ -5687,6 +5759,14 @@ private fun SettingsScreen(
                 title = account.username,
                 subtitle = account.baseUrl,
             )
+            if (!isTv && account.providerId != "localfolder") {
+                SettingsRow(
+                    icon = Icons.Default.Tv,
+                    title = stringResource(R.string.pair_phone_title),
+                    subtitle = stringResource(R.string.pair_phone_help),
+                    onClick = { showSignInTv = true },
+                )
+            }
             SettingsRow(
                 icon = Icons.Default.Logout,
                 title = stringResource(R.string.settings_sign_out),

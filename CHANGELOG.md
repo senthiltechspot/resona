@@ -5,7 +5,16 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 
 ## [Unreleased]
 
+## [0.2.9]
+
 ### Added
+- **Android TV: sign in with your phone.** A TV that isn't signed in now opens on a QR code. Scan
+  it with Resona on a phone that's already signed in (Settings → **Sign in a TV**, which also finds
+  the TV on the Wi-Fi by itself, or takes the address shown on the TV), check the TV's name or type
+  the 6-digit code it shows, and tap **Sign in**: the TV signs in without typing anything with the
+  remote. Works for Resona Server, Navidrome, Jellyfin and WebDAV. The sign-in goes only over your
+  own network, encrypted end to end; signing out on the TV removes it. **Sign in with the remote
+  instead** keeps the usual setup.
 - **Ambient light.** The Now Playing screen in the app, and the web player's video page, glow with
   the colours of what's playing: the video's current picture, or the cover for songs. On the web it
   can be switched off in the video's settings menu.

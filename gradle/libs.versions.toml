@@ -13,6 +13,8 @@ serialization = "1.7.3"
 kotlinxSerializationPlugin = "2.2.21"
 coil = "2.7.0"
 playAppUpdate = "2.1.0"
+zxing = "3.5.3"
+playCodeScanner = "16.1.0"
 ktor = "3.6.1"
 sqliteJdbc = "3.54.1.0"
 jbcrypt = "0.4"
@@ -53,6 +55,8 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 coil-compose = { module = "io.coil-kt:coil-compose", version.ref = "coil" }
 play-app-update = { module = "com.google.android.play:app-update", version.ref = "playAppUpdate" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+play-code-scanner = { module = "com.google.android.gms:play-services-code-scanner", version.ref = "playCodeScanner" }
 ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
 ktor-server-cio = { module = "io.ktor:ktor-server-cio", version.ref = "ktor" }
 ktor-server-compression = { module = "io.ktor:ktor-server-compression", version.ref = "ktor" }

@@ -104,6 +104,37 @@ class AccountManager(
         }
     }
 
+    /**
+     * The signed-in account with its secret, to hand to a TV ("Sign in with your phone"). Null for
+     * accounts that only make sense on this device (a folder on the phone).
+     */
+    fun exportForPairing(): app.resona.pairing.PairedAccount? {
+        val record = current() ?: return null
+        if (record.baseUrl.isBlank() || record.providerId == "localfolder") return null
+        val secret = credentials.get(handle(record.id, record.providerId)) ?: return null
+        return app.resona.pairing.PairedAccount(
+            providerId = record.providerId,
+            baseUrl = record.baseUrl,
+            username = record.username,
+            secret = secret,
+            allowCleartext = record.allowCleartext,
+            // The server's own ids are looked up again on the TV.
+            extras = record.extras - "userId",
+        )
+    }
+
+    /** Signs in with an account handed over from a phone. */
+    suspend fun signIn(paired: app.resona.pairing.PairedAccount): SignInResult = signIn(
+        AccountBlueprint(
+            providerId = ProviderId(paired.providerId),
+            baseUrl = paired.baseUrl,
+            username = paired.username,
+            secret = paired.secret,
+            allowCleartext = paired.allowCleartext,
+            extras = paired.extras,
+        ),
+    )
+
     fun signOut() {
         current()?.let { credentials.remove(handle(it.id, it.providerId)) }
         prefs.edit().clear().apply()

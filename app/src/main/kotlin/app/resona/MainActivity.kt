@@ -1094,11 +1094,18 @@ private fun rememberMediaController(): MediaController? {
     DisposableEffect(context) {
         val token = SessionToken(context, ComponentName(context, ResonaPlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
+        var watch: AutoCloseable? = null
         future.addListener(
-            { runCatching { future.get() }.onSuccess { controller = it } },
+            {
+                runCatching { future.get() }.onSuccess {
+                    watch = app.resona.playback.VideoOutput.watch(it)
+                    controller = it
+                }
+            },
             ContextCompat.getMainExecutor(context),
         )
         onDispose {
+            runCatching { watch?.close() }
             controller = null
             MediaController.releaseFuture(future)
         }
@@ -2366,20 +2373,36 @@ private fun VideoPlayerSurface(
     onView: (androidx.media3.ui.PlayerView?) -> Unit = {},
 ) {
     val latestOnFullscreen by androidx.compose.runtime.rememberUpdatedState(onFullscreen)
+    val isTv = rememberIsTelevision()
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { context ->
             androidx.media3.ui.PlayerView(context).apply {
                 setPlayer(controller)
+                app.resona.playback.VideoOutput.viewAttached(controller)
                 keepScreenOn = true
-                if (onFullscreen != null) {
+                // The small picture on a TV's Now Playing can't take focus: its controls sit next to
+                // it. Full screen on a TV gets the remote (see FullscreenVideo).
+                useController = !(isTv && !fullscreen)
+                if (onFullscreen != null && !isTv) {
                     setFullscreenButtonState(fullscreen)
                     setFullscreenButtonClickListener { latestOnFullscreen?.invoke() }
+                }
+                if (isTv && fullscreen) {
+                    controllerShowTimeoutMs = 4_000
+                    controllerHideOnTouch = true
+                    isFocusable = true
+                    isFocusableInTouchMode = true
+                    post { requestFocus(); showController() }
                 }
                 onView(this)
             }
         },
         // Hand the picture back to whichever surface takes over (inline <-> full screen).
-        onRelease = { view -> onView(null); view.player = null },
+        onRelease = { view ->
+            onView(null)
+            view.player = null
+            app.resona.playback.VideoOutput.viewDetached(controller)
+        },
         modifier = modifier,
     )
 }
@@ -2392,6 +2415,22 @@ private fun FullscreenVideo(controller: MediaController, onExit: () -> Unit) {
         var c = context
         while (c is android.content.ContextWrapper && c !is android.app.Activity) c = c.baseContext
         c as? android.app.Activity
+    }
+    if (rememberIsTelevision()) {
+        // A window of its own: the remote's keys reach the player's controls instead of moving
+        // focus between the Now Playing buttons hidden underneath.
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = onExit,
+            properties = androidx.compose.ui.window.DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+            ),
+        ) {
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                VideoPlayerSurface(controller, Modifier.fillMaxSize(), fullscreen = true)
+            }
+        }
+        return
     }
     BackHandler(onBack = onExit)
     DisposableEffect(activity) {
@@ -2525,9 +2564,10 @@ private fun NowPlayingScreen(
     // "Music" mode for videos: the video track is switched off in the player, so the file plays as
     // audio (less data and battery) and the screen shows the cover like any song.
     var musicMode by remember(controller) {
-        mutableStateOf(androidx.media3.common.C.TRACK_TYPE_VIDEO in controller.trackSelectionParameters.disabledTrackTypes)
+        mutableStateOf(app.resona.playback.VideoOutput.isMusicMode(controller))
     }
     fun setMusicMode(on: Boolean) {
+        app.resona.playback.VideoOutput.musicModeChanged()
         controller.trackSelectionParameters = controller.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, on).build()
         musicMode = on
@@ -2845,7 +2885,7 @@ private fun NowPlayingScreen(
                             QueuePanel(controller, onQueueChanged)
                         }
                         tvPanel == NowPlayingPage.Lyrics -> LyricsPanel(lyrics, positionMs)
-                        else -> if (nowPlaying.mimeType?.startsWith("video/") == true && !musicMode) {
+                        else -> if (nowPlaying.mimeType?.startsWith("video/") == true && !musicMode && !videoFullscreen) {
                             VideoPlayerSurface(controller, Modifier.size(tvArtSize).clip(RoundedCornerShape(12.dp)), onView = { videoView = it })
                         } else {
                             Artwork(

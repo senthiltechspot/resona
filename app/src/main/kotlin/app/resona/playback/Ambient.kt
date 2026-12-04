@@ -48,8 +48,12 @@ import kotlin.coroutines.resume
  */
 @Composable
 fun AmbientBackdrop(source: ImageBitmap?, background: Color, modifier: Modifier = Modifier) {
+    // A full-screen blur redrawn on every crossfade keeps the GPU busy; TVs and low-memory phones
+    // share that GPU with the video and the remote's focus animations, so they skip the blur (the
+    // tiny bitmap, scaled up, is already soft).
+    val lite = rememberLiteEffects()
     Box(modifier.fillMaxSize().background(background)) {
-        Crossfade(targetState = source, animationSpec = tween(700), label = "ambient") { bitmap ->
+        Crossfade(targetState = source, animationSpec = tween(if (lite) 400 else 700), label = "ambient") { bitmap ->
             if (bitmap != null) {
                 Image(
                     bitmap = bitmap,
@@ -57,7 +61,7 @@ fun AmbientBackdrop(source: ImageBitmap?, background: Color, modifier: Modifier 
                     contentScale = ContentScale.Crop,
                     filterQuality = FilterQuality.High,
                     modifier = Modifier.fillMaxSize()
-                        .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(48.dp) else Modifier)
+                        .then(if (!lite && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(48.dp) else Modifier)
                         .alpha(0.55f),
                 )
             }
@@ -105,12 +109,15 @@ fun rememberArtworkAmbient(url: String?): ImageBitmap? {
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun VideoFrameSampler(view: PlayerView?, player: Player, onFrame: (ImageBitmap) -> Unit) {
+    // Copying frames off the video surface competes with the decoder: never on TVs and low-memory
+    // devices (the cover glows instead), and only about once a second elsewhere.
+    if (rememberLiteEffects()) return
     LaunchedEffect(view, player) {
         val surface = view?.videoSurfaceView as? SurfaceView ?: return@LaunchedEffect
         val handler = Handler(Looper.getMainLooper())
         var sampledWhilePaused = false
         while (true) {
-            delay(if (player.isPlaying) 300L else 600L)
+            delay(if (player.isPlaying) 1_000L else 600L)
             if (!player.isPlaying && sampledWhilePaused) continue
             if (!surface.holder.surface.isValid || surface.width == 0) continue
             val frame = Bitmap.createBitmap(AMBIENT_W, AMBIENT_H, Bitmap.Config.ARGB_8888)
@@ -134,6 +141,27 @@ private fun isBlack(b: Bitmap): Boolean {
         if ((p shr 16 and 0xff) + (p shr 8 and 0xff) + (p and 0xff) > 24) return false
     }
     return true
+}
+
+/**
+ * True on TVs and low-memory devices, where the GPU is shared with video decoding and every frame
+ * of focus animation counts: heavy effects (live video glow, full-screen blur) are left out.
+ */
+@Composable
+fun rememberLiteEffects(): Boolean {
+    val context = LocalContext.current
+    return remember(context) { liteEffects(context) }
+}
+
+fun liteEffects(context: android.content.Context): Boolean {
+    val uiMode = context.getSystemService(android.app.UiModeManager::class.java)?.currentModeType
+    if (uiMode == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+        context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+    ) return true
+    val am = context.getSystemService(android.app.ActivityManager::class.java) ?: return false
+    if (am.isLowRamDevice) return true
+    val info = android.app.ActivityManager.MemoryInfo().also(am::getMemoryInfo)
+    return info.totalMem in 1 until 3L * 1024 * 1024 * 1024
 }
 
 private const val AMBIENT_W = 32

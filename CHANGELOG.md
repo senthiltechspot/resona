@@ -3,7 +3,7 @@
 All notable changes to Resona. Versions follow [semantic versioning](https://semver.org/);
 the server and the Android app share one version (`resonaVersion` in `gradle.properties`).
 
-## [Unreleased]
+## [0.2.10]
 
 ### Added
 - **Live playback across your devices.** Signed in as the same user on the web player, phones and
@@ -22,6 +22,15 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 - **Android app: no polling for playback sync.** The app keeps the live connection only while it is
   on screen or playing, and saves its position less often (every 30 s, plus at once on play, pause,
   seek and song change), so it does less in the background than before.
+
+### Fixed
+- **Android TV: smooth video.** On TVs and low-memory devices the app no longer copies video frames
+  for the ambient glow or blurs the background behind Now Playing, and no device decodes a video's
+  picture while nothing on screen shows it (the sound plays on; the picture comes back as soon as a
+  video view does). Moving around the app while a video plays no longer stutters.
+- **Android TV: full-screen video controls.** Full screen now takes the remote: play/pause, skip,
+  seek and settings appear on screen, and Back returns to Now Playing. The small picture behind it
+  is no longer kept running at the same time.
 
 ## [0.2.9]
 

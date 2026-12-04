@@ -313,6 +313,8 @@ class ResonaServerClient(
         query: List<Pair<String, String>> = emptyList(),
         method: String = "GET",
         jsonBody: String? = null,
+        body: okhttp3.RequestBody? = null,
+        client: OkHttpClient = http,
         parse: (okhttp3.Response) -> T,
     ): T {
         checkTransportAllowed()
@@ -321,9 +323,9 @@ class ResonaServerClient(
         return withContext(Dispatchers.IO) {
             fun executeWith(tokenToUse: String): Pair<Int, T?> {
                 val req = Request.Builder().url(url).header("Authorization", "Bearer $tokenToUse")
-                    .method(method, jsonBody?.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
+                    .method(method, body ?: jsonBody?.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
                     .build()
-                http.newCall(req).execute().use { r ->
+                client.newCall(req).execute().use { r ->
                     if (r.code == 401) return 401 to null
                     if (!r.isSuccessful) throw ResonaServerHttpException(r.code, r.body?.string())
                     return r.code to parse(r)
@@ -383,4 +385,129 @@ class ResonaServerClient(
      * [ResonaServerHttpException] 409 (body names the other device) when another device took over.
      */
     suspend fun savePlayback(body: JsonObject): Long? = sendJson("PUT", "/api/playback", body)?.long("updatedAtMs")
+
+    // --- admin: account, track details, adding music --------------------------------------------
+
+    /** Who this account signs in as; [ServerMe.isAdmin] unlocks the library tools. */
+    suspend fun me(): ServerMe? = getObj("/api/auth/me")?.let { ServerMe(it.str("username").orEmpty(), it.str("role").orEmpty()) }
+
+    /** A track's current details (with the admin's edits applied). */
+    suspend fun trackDetails(trackId: String): TrackDetails? =
+        getObj("/api/tracks/details", listOf("trackId" to trackId))?.let { it.trackDetails() }
+
+    /** Saves edited details (kept on the server across rescans; the file is never changed). */
+    suspend fun saveTrackDetails(trackId: String, title: String, artist: String, album: String, year: Int?): TrackDetails? =
+        request("/api/tracks/details", listOf("trackId" to trackId), method = "PUT", jsonBody = buildJsonObject {
+            put("title", JsonPrimitive(title))
+            put("artistName", JsonPrimitive(artist))
+            put("albumTitle", JsonPrimitive(album))
+            put("year", year?.let { JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
+        }.toString()) { r -> r.body?.string()?.let { runCatching { (Json.parseToJsonElement(it) as JsonObject).trackDetails() }.getOrNull() } }
+
+    /** Drops the edits and goes back to what the file's tags say. */
+    suspend fun restoreTrackDetails(trackId: String): TrackDetails? =
+        request("/api/tracks/details", listOf("trackId" to trackId), method = "DELETE") { r ->
+            r.body?.string()?.let { runCatching { (Json.parseToJsonElement(it) as JsonObject).trackDetails() }.getOrNull() }
+        }
+
+    /**
+     * Uploads one media file into the server's library (it is scanned straight away). [open] is
+     * read once; [onProgress] gets the bytes sent so far. Returns how many tracks it added.
+     */
+    suspend fun upload(fileName: String, sizeBytes: Long, mimeType: String?, open: () -> java.io.InputStream, onProgress: (Long) -> Unit = {}): Int {
+        val body = object : okhttp3.RequestBody() {
+            override fun contentType() = (mimeType ?: "application/octet-stream").toMediaTypeOrNull()
+            override fun contentLength() = if (sizeBytes > 0) sizeBytes else -1L
+            override fun writeTo(sink: okio.BufferedSink) {
+                open().use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    var sent = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        sink.write(buf, 0, n)
+                        sent += n
+                        onProgress(sent)
+                    }
+                }
+            }
+        }
+        // Big files take a while: no overall time limit, only for a stalled connection.
+        val slow = http.newBuilder().callTimeout(0, TimeUnit.SECONDS).writeTimeout(2, TimeUnit.MINUTES).readTimeout(5, TimeUnit.MINUTES).build()
+        return request("/api/tracks/upload", listOf("file" to fileName), method = "POST", body = body, client = slow) { r ->
+            r.body?.string()?.let { runCatching { (Json.parseToJsonElement(it) as JsonObject).int("trackCount") }.getOrNull() } ?: 0
+        }
+    }
+
+    /** Starts a link import (a direct file, a site yt-dlp knows, or a magnet link). */
+    suspend fun importLink(url: String, format: String): ImportJob? =
+        request("/api/tracks/import", listOf("url" to url, "format" to format), method = "POST", jsonBody = "{}") { r ->
+            r.body?.string()?.let { runCatching { (Json.parseToJsonElement(it) as JsonObject).importJob() }.getOrNull() }
+        }
+
+    /** Link imports this account can see, and whether link import is turned on. */
+    suspend fun imports(): ImportsState? = getObj("/api/imports")?.let { o ->
+        ImportsState(
+            enabled = (o["enabled"] as? JsonPrimitive)?.content == "true",
+            jobs = (o["jobs"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().map { it.importJob() },
+        )
+    }
+
+    /** Cancels a running import, or clears a finished one. */
+    suspend fun removeImport(id: String) {
+        request("/api/imports/$id", method = "DELETE") { }
+    }
+
+    /** Rescans the whole library; returns the number of tracks found. 409 while a scan runs. */
+    suspend fun rescan(): Int? =
+        request("/api/admin/rescan", method = "POST", jsonBody = "{}") { r ->
+            r.body?.string()?.let { runCatching { (Json.parseToJsonElement(it) as JsonObject).int("tracks") }.getOrNull() }
+        }
 }
+
+data class ServerMe(val username: String, val role: String) {
+    val isAdmin: Boolean get() = role == "admin"
+}
+
+data class TrackDetails(
+    val id: String,
+    val title: String,
+    val artistName: String,
+    val albumTitle: String,
+    val year: Int?,
+    val path: String?,
+    val edited: Boolean,
+)
+
+data class ImportJob(
+    val id: String,
+    val label: String,
+    val state: String,
+    /** 0..1, or null when unknown. */
+    val progress: Double?,
+    val detail: String?,
+    val message: String?,
+) {
+    val active: Boolean get() = state == "queued" || state == "running"
+}
+
+data class ImportsState(val enabled: Boolean, val jobs: List<ImportJob>)
+
+private fun JsonObject.trackDetails() = TrackDetails(
+    id = str("id").orEmpty(),
+    title = str("title").orEmpty(),
+    artistName = str("artistName").orEmpty(),
+    albumTitle = str("albumTitle").orEmpty(),
+    year = int("year"),
+    path = str("path"),
+    edited = (get("edited") as? JsonPrimitive)?.content == "true",
+)
+
+private fun JsonObject.importJob() = ImportJob(
+    id = str("id").orEmpty(),
+    label = str("label").orEmpty(),
+    state = str("state").orEmpty(),
+    progress = (get("progress") as? JsonPrimitive)?.content?.toDoubleOrNull(),
+    detail = str("detail"),
+    message = str("message"),
+)

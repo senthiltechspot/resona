@@ -137,6 +137,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LibraryAdd
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -2185,6 +2186,18 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
 
         }
 
+        // Server admins can fix a track's details from Now Playing; the app re-syncs afterwards.
+        val serverAdmin = rememberIsServerAdmin(provider)
+        var editingDetailsId by remember { mutableStateOf<String?>(null) }
+        val adminClient = (provider as? app.resona.provider.ResonaServerProvider)?.client
+        if (editingDetailsId != null && adminClient != null) {
+            app.resona.admin.EditDetailsDialog(
+                client = adminClient,
+                trackId = editingDetailsId!!,
+                onDismiss = { editingDetailsId = null },
+                onSaved = { scope.launch { runCatching { dependencies.syncEngine.sync(provider) } } },
+            )
+        }
         val nowPlayingVisible = showNowPlaying && nowPlaying != null && controller != null
         val overlayReduceMotion = rememberReduceMotion()
         AnimatedVisibility(
@@ -2241,6 +2254,11 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
                 onDownload = { row?.let { requestDownload(listOf(it)) } },
                 onAddToPlaylist = if (provider is PlaylistProvider && row != null) {
                     { addingToPlaylist = listOf(row) }
+                } else {
+                    null
+                },
+                onEditDetails = if (serverAdmin && row != null) {
+                    { editingDetailsId = row.remoteId }
                 } else {
                     null
                 },
@@ -2430,6 +2448,8 @@ private fun NowPlayingScreen(
     onToggleFavorite: () -> Unit,
     /** When non-null, an "add to playlist" action appears beside the other track actions. */
     onAddToPlaylist: (() -> Unit)? = null,
+    /** Server admins: edit the track's title, artist, album and year. */
+    onEditDetails: (() -> Unit)? = null,
     onQueueChanged: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onClose: () -> Unit,
@@ -2546,6 +2566,7 @@ private fun NowPlayingScreen(
                     onSpeed = { showSpeedSheet = true },
                     onSleep = { showSleepSheet = true },
                     onAddToPlaylist = onAddToPlaylist,
+                    onEditDetails = onEditDetails,
                 )
             }
         }
@@ -2947,6 +2968,16 @@ private fun NowPlayingScreen(
 }
 }
 
+/** True when [provider] is a Resona Server signed in as an admin (asked once per account). */
+@Composable
+private fun rememberIsServerAdmin(provider: MusicProvider?): Boolean {
+    val client = (provider as? app.resona.provider.ResonaServerProvider)?.client
+    val admin by androidx.compose.runtime.produceState(false, client) {
+        value = client != null && runCatching { client.me()?.isAdmin == true }.getOrDefault(false)
+    }
+    return admin
+}
+
 /** The Now Playing overflow: equalizer, speed and sleep timer. */
 @Composable
 private fun NowPlayingMoreMenu(
@@ -2956,8 +2987,16 @@ private fun NowPlayingMoreMenu(
     onSpeed: () -> Unit,
     onSleep: () -> Unit,
     onAddToPlaylist: (() -> Unit)? = null,
+    onEditDetails: (() -> Unit)? = null,
 ) {
     androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (onEditDetails != null) {
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text(stringResource(R.string.admin_edit_details)) },
+                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                onClick = { onDismiss(); onEditDetails() },
+            )
+        }
         if (onAddToPlaylist != null) {
             androidx.compose.material3.DropdownMenuItem(
                 text = { Text(stringResource(R.string.playlist_add_to)) },
@@ -5552,6 +5591,16 @@ private fun SettingsScreen(
     val syncRunningText = stringResource(R.string.settings_sync_running)
     val privacyUrl = stringResource(R.string.privacy_policy_url)
     val licencesUrl = stringResource(R.string.open_source_licences_url)
+    val serverClient = (provider as? app.resona.provider.ResonaServerProvider)?.client
+    val isServerAdmin = rememberIsServerAdmin(provider)
+    var showManageLibrary by remember { mutableStateOf(false) }
+    if (showManageLibrary && serverClient != null) {
+        app.resona.admin.ManageLibraryScreen(
+            client = serverClient,
+            onClose = { showManageLibrary = false },
+            onLibraryChanged = { scope.launch { runCatching { dependencies.syncEngine.sync(provider) } } },
+        )
+    }
 
     fun open(url: String) = runCatching {
         appContext.startActivity(
@@ -5615,6 +5664,14 @@ private fun SettingsScreen(
         }
 
         SettingsSection(stringResource(R.string.settings_group_library)) {
+            if (isServerAdmin && serverClient != null) {
+                SettingsRow(
+                    icon = Icons.Default.LibraryAdd,
+                    title = stringResource(R.string.admin_manage_library),
+                    subtitle = stringResource(R.string.admin_manage_library_help),
+                    onClick = { showManageLibrary = true },
+                )
+            }
             SettingsRow(
                 icon = Icons.Default.Sync,
                 title = stringResource(R.string.settings_sync_now),

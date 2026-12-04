@@ -12,6 +12,11 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 - **Android app: full-screen and expanded video.** The video's controls gain a full-screen button
   (landscape, edge to edge, system bars hidden; Back returns), and a new expand button in the top
   bar runs the video across the whole width.
+- **Android app: library tools for server admins.** Signed in to a Resona Server as an admin,
+  Settings → **Manage library** uploads songs and videos from the phone, imports from a link
+  (direct file, video/music site or magnet, as music or video) with live progress, and rescans the
+  library. Now Playing's ⋮ menu gains **Edit details** (title, artist, album, year), the same edits
+  as the dashboard: kept on the server, applied everywhere, and never written into the file.
 
 ### Fixed
 - **Web player: the address follows what plays.** Going back to an earlier video page no longer

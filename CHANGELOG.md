@@ -18,9 +18,13 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
   - **Now Playing** has a Song · Video · Lyrics switch, a large transport with play/pause focused,
     and every action (Like, Add to list, Up next, Full screen, Sleep, Speed, Equalizer, More) as a
     labelled button across the full width.
-- **Phone: a consistent refresh.** Now Playing gets the same Song · Video · Lyrics switch, a full-width
-  transport and a bottom row for output, Add, Sleep and Up next. Settings and Library use grouped
-  lists with coloured icon tiles; Search filters have icons.
+  - **Album, playlist, artist and song-list pages** get a round back button, a larger title, a
+    wide Play button with Shuffle beside it, and song rows that turn white when focused.
+- **Phone: a consistent refresh.** Home opens on a Continue listening card (Resume, Shuffle, Open
+  album). Now Playing gets the same Song · Video · Lyrics switch, a full-width transport and a bottom
+  row for output, Add, Sleep and Up next. Settings and Library use grouped lists with coloured icon
+  tiles; Search filters have icons. The mini player is inset from the edges with its progress line
+  inside the card.
 
 ### Fixed
 - **Equalizer colours** now match the rest of the app (the app's dark green-black and mint, not a

@@ -328,6 +328,7 @@ fun ResonaPillButton(
             .clickable(interactionSource = interaction, indication = if (tv) null else ripple(), enabled = enabled, role = Role.Button, onClick = onClick)
             .height(if (tv) 56.dp else 36.dp)
             .padding(horizontal = if (tv) 26.dp else 14.dp),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         icon?.let {

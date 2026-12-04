@@ -3284,48 +3284,76 @@ private fun MediaListRow(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val isCurrent = mediaId != null && mediaId == LocalRowPlayback.current.currentMediaId
+    // TV: the focused row turns white with dark text and lifts, like every other TV control.
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val focused = app.resona.core.designsystem.rememberFocusState(interaction)
+    val tv = app.resona.core.designsystem.LocalResonaTv.current
+    val scale by androidx.compose.animation.core.animateFloatAsState(if (focused) 1.02f else 1f, label = "row-lift")
+    val shape = RoundedCornerShape(if (tv) 14.dp else 8.dp)
+    val focusText = Color(0xFF0D0F0E)
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .then(if (focused) Modifier.shadow(12.dp, shape) else Modifier)
+            .clip(shape)
             // Only the playing row is tinted; everything else sits on the page background so the
             // list reads as one surface rather than a stack of differently-shaded boxes.
             .background(
-                if (highlighted || isCurrent) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
+                when {
+                    focused -> Color.White
+                    highlighted || isCurrent -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    else -> Color.Transparent
+                },
             )
             .then(
                 when {
                     onLongPress != null && onClick != null ->
-                        Modifier.combinedClickable(onLongClick = onLongPress, onClick = onClick)
-                    onClick != null -> Modifier.clickable { onClick() }
+                        Modifier.combinedClickable(
+                            interactionSource = interaction,
+                            indication = if (tv) null else androidx.compose.material3.ripple(),
+                            onLongClick = onLongPress,
+                            onClick = onClick,
+                        )
+                    onClick != null -> Modifier.clickable(
+                        interactionSource = interaction,
+                        indication = if (tv) null else androidx.compose.material3.ripple(),
+                    ) { onClick() }
                     else -> Modifier
                 },
             )
-            .padding(vertical = 8.dp, horizontal = 8.dp),
+            .padding(vertical = 8.dp, horizontal = if (tv) 12.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading?.invoke()
-        Artwork(artworkSeed, Modifier.size(52.dp), url = artworkUrl)
+        Artwork(artworkSeed, Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)), url = artworkUrl)
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(
                 title,
                 style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (tv) FontWeight.SemiBold else null,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                color = if (highlighted || isCurrent) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                color = when {
+                    focused -> focusText
+                    highlighted || isCurrent -> MaterialTheme.colorScheme.primary
+                    else -> LocalContentColor.current
+                },
             )
             subtitle?.takeIf { it.isNotBlank() }?.let {
                 Text(
                     it,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (focused) Color(0xFF4A524E) else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
         trailing?.invoke()
-        if (mediaId != null) TrackPlayToggle(mediaId, contentDescription = "Play $title")
+        if (mediaId != null) androidx.compose.runtime.CompositionLocalProvider(LocalContentColor provides if (focused) focusText else LocalContentColor.current) {
+            TrackPlayToggle(mediaId, contentDescription = "Play $title")
+        }
     }
 }
 
@@ -3424,6 +3452,22 @@ private fun HomeScreen(
                 Text(stringResource(R.string.tab_home), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 Text(serverName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+        // The last song played (or the library's first on a fresh install), ready to pick up again.
+        val hero = recentlyPlayed.firstOrNull() ?: quickAccess.firstOrNull()
+        if (hero != null) item(key = "continue") {
+            val heroAlbum = hero.album
+            val pb = LocalRowPlayback.current
+            app.resona.ui.PhoneContinueCard(
+                title = hero.title,
+                subtitle = listOfNotNull(hero.artist.name.takeIf { it.isNotBlank() }, heroAlbum?.title).joinToString(" · "),
+                artworkUrl = hero.artworkUrl,
+                onResume = { onPlay(if (recentlyPlayed.isNotEmpty()) recentlyPlayed else quickAccess, 0) },
+                onShuffle = if (tracks.size > 1) ({ onPlay(tracks.shuffled(), 0) }) else null,
+                onOpenAlbum = heroAlbum?.let { a -> { onOpenAlbum(a) } },
+                modifier = Modifier.padding(horizontal = 20.dp),
+                live = hero.recordingId.value == pb.currentMediaId,
+            )
         }
         if (quickAccess.isNotEmpty()) {
             item {
@@ -3786,26 +3830,39 @@ private fun ColumnScope.TvDetailIdentity(
 ) {
     val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(playable) { if (playable) runCatching { playFocus.requestFocus() } }
-    IconButton(onClick = onClose, modifier = Modifier.offset(x = (-12).dp)) {
-        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_close))
-    }
-    Spacer(Modifier.height(8.dp))
+    // Round back button inset a little, so its focus lift is never clipped by the pane edge.
+    app.resona.core.designsystem.ResonaRoundButton(
+        Icons.AutoMirrored.Filled.ArrowBack,
+        stringResource(R.string.action_close),
+        onClick = onClose,
+        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+        size = 44.dp,
+    )
+    Spacer(Modifier.height(14.dp))
     if (cover != null) {
         cover()
         Spacer(Modifier.height(18.dp))
     }
-    TvTitle(title, summary)
-    Spacer(Modifier.height(18.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Button(onClick = onPlay, enabled = playable, modifier = Modifier.focusRequester(playFocus)) {
-            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-            Text(stringResource(R.string.action_play), Modifier.padding(start = 6.dp))
-        }
+    Text(title, fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    summary?.takeIf { it.isNotBlank() }?.let {
+        Spacer(Modifier.height(4.dp))
+        Text(it, fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+    Spacer(Modifier.height(20.dp))
+    // Play fills the pane; Shuffle is a round button beside it, so neither label is ever cut off.
+    Row(
+        Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        app.resona.core.designsystem.ResonaPillButton(
+            stringResource(R.string.action_play), Icons.Default.PlayArrow, onPlay,
+            modifier = Modifier.weight(1f).focusRequester(playFocus), primary = true, enabled = playable,
+        )
         if (onShuffle != null) {
-            androidx.compose.material3.OutlinedButton(onClick = onShuffle, enabled = playable) {
-                Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(20.dp))
-                Text(stringResource(R.string.shuffle_all), Modifier.padding(start = 6.dp))
-            }
+            app.resona.core.designsystem.ResonaRoundButton(
+                Icons.Default.Shuffle, stringResource(R.string.shuffle_all), onShuffle, size = 56.dp, enabled = playable,
+            )
         }
     }
     extra?.invoke(this)
@@ -6108,34 +6165,59 @@ private fun TrackRow(
     val isCurrent = mediaId == LocalRowPlayback.current.currentMediaId
 
     val content: @Composable () -> Unit = {
+        // TV: white focus with dark text and a small lift, as on every TV control.
+        val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        val focused = app.resona.core.designsystem.rememberFocusState(interaction)
+        val tv = app.resona.core.designsystem.LocalResonaTv.current
+        val scale by androidx.compose.animation.core.animateFloatAsState(if (focused) 1.02f else 1f, label = "track-lift")
+        val shape = RoundedCornerShape(if (tv) 14.dp else 10.dp)
         Row(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
+            modifier = Modifier.fillMaxWidth()
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .then(if (focused) Modifier.shadow(12.dp, shape) else Modifier)
+                .clip(shape)
                 .background(
-                    if (isCurrent) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.background,
+                    when {
+                        focused -> Color.White
+                        isCurrent -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        else -> MaterialTheme.colorScheme.background
+                    },
                 )
                 .then(
                     if (onLongPress != null) {
-                        Modifier.combinedClickable(onLongClick = onLongPress, onClick = { onPlay(track) })
+                        Modifier.combinedClickable(
+                            interactionSource = interaction,
+                            indication = if (tv) null else androidx.compose.material3.ripple(),
+                            onLongClick = onLongPress,
+                            onClick = { onPlay(track) },
+                        )
                     } else {
-                        Modifier.clickable { onPlay(track) }
+                        Modifier.clickable(
+                            interactionSource = interaction,
+                            indication = if (tv) null else androidx.compose.material3.ripple(),
+                        ) { onPlay(track) }
                     },
                 )
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = if (tv) 12.dp else 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Artwork(track.title, Modifier.size(56.dp), url = track.artworkUrl)
+            Artwork(track.title, Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)), url = track.artworkUrl)
             Column(Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     track.title,
                     style = MaterialTheme.typography.bodyLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = if (isCurrent) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                    color = when {
+                        focused -> Color(0xFF0D0F0E)
+                        isCurrent -> MaterialTheme.colorScheme.primary
+                        else -> LocalContentColor.current
+                    },
                 )
                 Text(
                     track.artist.name,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (focused) Color(0xFF4A524E) else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -6202,17 +6284,24 @@ private fun MiniPlayer(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
 ) {
+    // Inset 12 dp with 8 dp inside, so the cover lines up with the 20 dp page margin above it; the
+    // progress line runs inside the card's bottom edge rather than across the whole screen.
+    val shape = RoundedCornerShape(16.dp)
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant).clickable { onOpen() },
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+            .shadow(12.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClickLabel = stringResource(R.string.now_playing_title)) { onOpen() },
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 4.dp),
+            Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Artwork(nowPlaying.title, Modifier.size(42.dp), url = nowPlaying.artworkUrl)
-            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                Text(nowPlaying.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+            Artwork(nowPlaying.title, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)), url = nowPlaying.artworkUrl)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(nowPlaying.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodyLarge)
                 Text(
                     nowPlaying.artist,
                     maxLines = 1,
@@ -6228,17 +6317,19 @@ private fun MiniPlayer(
                 Icon(
                     if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
                     contentDescription = if (playing) stringResource(R.string.action_pause) else stringResource(R.string.action_play),
+                    modifier = Modifier.size(30.dp),
                 )
             }
             IconButton(onClick = onNext) {
                 Icon(Icons.Default.SkipNext, contentDescription = stringResource(R.string.action_next))
             }
         }
-        androidx.compose.material3.LinearProgressIndicator(
-            progress = { progress.coerceIn(0f, 1f) },
-            modifier = Modifier.fillMaxWidth().height(2.dp),
-            trackColor = MaterialTheme.colorScheme.surfaceVariant,
-        )
+        Box(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 6.dp).height(3.dp)
+                .clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.12f)),
+        ) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(MaterialTheme.colorScheme.primary))
+        }
     }
 }
 

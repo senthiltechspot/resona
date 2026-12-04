@@ -39,12 +39,14 @@ fun OutputControls() {
         router.addCallback(MediaRouteSelector.EMPTY, callback, MediaRouter.CALLBACK_FLAG_UNFILTERED_EVENTS)
         onDispose { router.removeCallback(callback) }
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        // Start-aligned, so it reads as "where this plays" at the edge of the bar, not a centred button.
         TextButton(onClick = {
             if (!SystemOutputSwitcherDialogController.showDialog(context)) showFallback = true
-        }, modifier = Modifier.weight(1f)) {
+        }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
             Icon(Icons.Default.Speaker, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(stringResource(R.string.audio_output, routeName), Modifier.padding(start = 8.dp), maxLines = 1,
+            Text(stringResource(R.string.audio_output, routeName), Modifier.padding(start = 8.dp).weight(1f), maxLines = 1,
+                style = MaterialTheme.typography.labelLarge,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         val castDesc = stringResource(R.string.cast_devices)
@@ -53,7 +55,8 @@ fun OutputControls() {
         } else AndroidView(
             modifier = Modifier.size(48.dp).semantics { contentDescription = castDesc },
             factory = { viewContext ->
-                MediaRouteButton(viewContext).apply {
+                // The player is always dark: a dark-themed context gives the cast glyph a light tint.
+                MediaRouteButton(android.view.ContextThemeWrapper(viewContext, androidx.appcompat.R.style.Theme_AppCompat)).apply {
                     contentDescription = castDesc
                     setAlwaysVisible(true)
                     val future = MediaRouteButtonFactory.setUpMediaRouteButton(viewContext, this)

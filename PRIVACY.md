@@ -34,6 +34,9 @@ describes what data Resona handles, where it lives, and what it never does.
   while playing, where you are (song, position, queue) so your other devices can
   continue — tagged with a random id made by the app on first launch and the
   phone's model name (e.g. "Google Pixel 8"). No hardware or advertising id is used.
+- **Google Play (Play installs only):** when Resona was installed from Google Play, it asks
+  Play whether a newer version exists so it can offer an in-app update. This is Google Play's own
+  update service; Resona adds nothing to the request. Copies installed from GitHub never do this.
 - **Local network discovery:** mDNS/DNS-SD, UDP broadcast, and local subnet port
   sweeps run on your Wi-Fi/LAN only when you open server discovery on the setup
   screen.

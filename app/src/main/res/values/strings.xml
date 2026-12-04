@@ -318,4 +318,7 @@
     <string name="sync_continue">Continue</string>
     <string name="sync_dismiss">Dismiss</string>
     <string name="sync_other_device">another device</string>
+    <string name="update_ready">Update downloaded. Restart Resona to use the new version.</string>
+    <string name="update_later">Later</string>
+    <string name="update_restart">Restart</string>
 </resources>

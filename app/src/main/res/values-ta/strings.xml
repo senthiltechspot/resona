@@ -306,4 +306,7 @@
     <string name="sync_continue">தொடர்</string>
     <string name="sync_dismiss">மூடு</string>
     <string name="sync_other_device">வேறு சாதனம்</string>
+    <string name="update_ready">புதுப்பிப்பு பதிவிறக்கப்பட்டது. புதிய பதிப்பைப் பயன்படுத்த Resona-வை மறுதொடக்கம் செய்யவும்.</string>
+    <string name="update_later">பிறகு</string>
+    <string name="update_restart">மறுதொடக்கம்</string>
 </resources>

@@ -80,6 +80,11 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -109,6 +114,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.GraphicEq
@@ -242,10 +248,25 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
      *  cold-start window is the icon, not a skeleton flashing in and out. */
     @Volatile private var contentReady = false
 
+    /** Google Play in-app updates (Play installs only); created in onCreate. */
+    private lateinit var updates: app.resona.update.InAppUpdates
+
+    override fun onResume() {
+        super.onResume()
+        updates.resume()
+    }
+
+    override fun onDestroy() {
+        updates.close()
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
         splash.setKeepOnScreenCondition { !contentReady }
         super.onCreate(savedInstanceState)
+        updates = app.resona.update.InAppUpdates(this)
+        updates.check()
         setContent {
             ResonaTheme(darkTheme = true) { TvFocusHighlight {
                 // MaterialTheme alone does not set LocalContentColor — only a Surface does. Without
@@ -288,6 +309,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     // Let the system splash cover the load; only reveal Compose once there is a
                     // real screen to show. No skeleton — it read as "loading" every launch.
                     LaunchedEffect(ready, failed) { if (ready || failed) contentReady = true }
+                    Box(Modifier.fillMaxSize()) {
                     when {
                         failed -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
                             Text(stringResource(R.string.startup_failed))
@@ -310,6 +332,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                             provider = null
                             initialRows = emptyList()
                         })
+                    }
+                    app.resona.update.InAppUpdateBanner(updates, Modifier.align(Alignment.TopCenter))
                     }
                 }
             } }
@@ -2266,24 +2290,76 @@ private fun VideoPlayerSurface(controller: MediaController, modifier: Modifier =
     )
 }
 
-/** Video / Music toggle shown over a video's artwork on Now Playing. */
+/**
+ * Music / Video switch for a video file, in the Now Playing top bar where it never covers the
+ * picture. The selected half slides, so the change reads as one control, not two buttons.
+ */
 @Composable
 private fun VideoMusicSwitch(musicMode: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier.padding(top = 4.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.55f)).padding(3.dp),
+    val options = listOf(true to R.string.mode_music, false to R.string.mode_video)
+    val selectedIndex = if (musicMode) 0 else 1
+    val segment = 84.dp
+    val thumbOffset by androidx.compose.animation.core.animateDpAsState(segment * selectedIndex, label = "modeThumb")
+    Box(
+        modifier
+            .clip(RoundedCornerShape(50))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+            .padding(3.dp)
+            .selectableGroup(),
     ) {
-        listOf(false to R.string.mode_video, true to R.string.mode_music).forEach { (music, label) ->
-            val selected = musicMode == music
-            Text(
-                stringResource(label),
-                Modifier.clip(RoundedCornerShape(50))
-                    .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                    .clickable(role = androidx.compose.ui.semantics.Role.Tab) { onChange(music) }
-                    .padding(horizontal = 16.dp, vertical = 7.dp),
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
-                style = MaterialTheme.typography.labelLarge,
-            )
+        Box(
+            Modifier.offset(x = thumbOffset).size(width = segment, height = 34.dp)
+                .clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary),
+        )
+        Row {
+            options.forEachIndexed { index, (music, label) ->
+                val selected = index == selectedIndex
+                val color by animateColorAsState(
+                    if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    label = "modeLabel",
+                )
+                Box(
+                    Modifier.size(width = segment, height = 34.dp).clip(RoundedCornerShape(50))
+                        .selectable(
+                            selected = selected,
+                            role = androidx.compose.ui.semantics.Role.Tab,
+                            onClick = { onChange(music) },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(stringResource(label), color = color, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
+    }
+}
+
+/**
+ * A toggle for the Now Playing bottom bar: icon plus a short label when [showLabel] (so "Lyrics"
+ * is never a guess), tinted and filled while [selected].
+ */
+@Composable
+private fun NowPlayingBarToggle(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    showLabel: Boolean = false,
+) {
+    val bg by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent, label = "barToggleBg",
+    )
+    val tint = if (selected) MaterialTheme.colorScheme.primary else LocalContentColor.current
+    Row(
+        Modifier.height(40.dp).clip(RoundedCornerShape(50)).background(bg)
+            .semantics { this.selected = selected }
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = label, onClick = onClick)
+            .padding(horizontal = if (showLabel) 14.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(icon, contentDescription = if (showLabel) null else label, tint = tint, modifier = Modifier.size(22.dp))
+        if (showLabel) Text(label, color = tint, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -2363,10 +2439,22 @@ private fun NowPlayingScreen(
     val isTv = rememberIsTelevision()
     val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     var tvPanel by remember { mutableStateOf(NowPlayingPage.Art) }
+    val isVideo = nowPlaying.mimeType?.startsWith("video/") == true
+    val onLyricsPage = pages.getOrNull(pagerState.currentPage) == NowPlayingPage.Lyrics
+    fun showPage(page: NowPlayingPage) {
+        scope.launch { pagerState.animateScrollToPage(pages.indexOf(page)) }
+    }
     val topBar: @Composable () -> Unit = {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = stringResource(R.string.action_close)) }
-            Text(stringResource(R.string.now_playing_title), Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                if (isVideo) {
+                    VideoMusicSwitch(musicMode, { setMusicMode(it) })
+                } else {
+                    Text(stringResource(R.string.now_playing_title), style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             Box {
                 IconButton(onClick = { showMoreMenu = true }) {
                     Icon(
@@ -2385,10 +2473,8 @@ private fun NowPlayingScreen(
                     onEqualizer = onOpenEqualizer,
                     onSpeed = { showSpeedSheet = true },
                     onSleep = { showSleepSheet = true },
+                    onAddToPlaylist = onAddToPlaylist,
                 )
-            }
-            IconButton(onClick = { showQueue = true }) {
-                Icon(Icons.Default.Menu, contentDescription = stringResource(R.string.now_playing_queue_open))
             }
         }
     }
@@ -2419,6 +2505,26 @@ private fun NowPlayingScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (!isTv) {
+                if (canDownload) {
+                    IconButton(onClick = onDownload, enabled = !isDownloaded) {
+                        Icon(
+                            if (isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
+                            contentDescription = if (isDownloaded) stringResource(R.string.downloaded) else stringResource(R.string.download_offline),
+                            tint = if (isDownloaded) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                        )
+                    }
+                }
+                if (canFavorite) {
+                    IconButton(onClick = onToggleFavorite) {
+                        Icon(
+                            if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (isFavorite) stringResource(R.string.remove_favourite) else stringResource(R.string.add_favourite),
+                            tint = if (isFavorite) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                        )
+                    }
+                }
             }
         }
     }
@@ -2650,12 +2756,13 @@ private fun NowPlayingScreen(
                     }
                 }
             }
-        } else Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 8.dp)) {
+        } else Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+            // Top: close, the Music/Video switch for videos, more. Middle: the cover (or video) or
+            // the lyrics, in the same place. Bottom: what's playing, the timeline, the transport,
+            // then one bar for where it plays, Lyrics and Up next. Nothing floats over the picture.
             topBar()
-            app.resona.playback.OutputControls()
             failureNotice()
-            // Two pages only — artwork and lyrics. The queue lives in a bottom sheet behind the
-            // menu button, so a sideways swipe can never land in a list. The transport never moves.
+            // Cover and lyrics share one space: swipe sideways, or tap Lyrics in the bottom bar.
             androidx.compose.foundation.pager.HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxWidth().weight(1f),
@@ -2663,31 +2770,55 @@ private fun NowPlayingScreen(
             ) { pageIndex ->
                 when (pages[pageIndex]) {
                     NowPlayingPage.Art -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        val video = nowPlaying.mimeType?.startsWith("video/") == true
-                        if (video && !musicMode) {
-                            VideoPlayerSurface(controller, Modifier.size(artworkSize))
+                        val shape = RoundedCornerShape(16.dp)
+                        val artModifier = Modifier.size(artworkSize)
+                            .shadow(24.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+                            .clip(shape)
+                        if (isVideo && !musicMode) {
+                            // A video keeps its own shape (usually 16:9) across the full width,
+                            // rather than letterboxed inside a square cover frame.
+                            val size = controller.videoSize
+                            val ratio = if (size.width > 0 && size.height > 0) {
+                                (size.width * size.pixelWidthHeightRatio / size.height).coerceIn(0.5f, 2.4f)
+                            } else {
+                                16f / 9f
+                            }
+                            VideoPlayerSurface(
+                                controller,
+                                Modifier.fillMaxWidth().heightIn(max = artworkSize).aspectRatio(ratio, matchHeightConstraintsFirst = false)
+                                    .shadow(24.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+                                    .clip(shape).background(Color.Black),
+                            )
                         } else {
-                            Artwork(nowPlaying.title, Modifier.size(artworkSize), url = nowPlaying.artworkUrl)
+                            Artwork(nowPlaying.title, artModifier, url = nowPlaying.artworkUrl)
                         }
-                        // One MP4 is both: watch it, or listen with the picture off (and lyrics a swipe away).
-                        if (video) VideoMusicSwitch(musicMode, { setMusicMode(it) }, Modifier.align(Alignment.TopCenter))
                     }
                     NowPlayingPage.Lyrics -> LyricsPanel(lyrics, positionMs)
                 }
             }
-            if (pages.size > 1) {
-                Spacer(Modifier.height(10.dp))
-                PagerDots(pages.size, pagerState.currentPage)
-            }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(20.dp))
             titleBlock()
-            trackActions()
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(14.dp))
             seekBlock()
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(14.dp))
             transportRow()
-            Spacer(Modifier.height(12.dp))
-            QueueHandle(onOpen = { showQueue = true })
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { app.resona.playback.OutputControls() }
+                NowPlayingBarToggle(
+                    icon = Icons.Default.Subtitles,
+                    label = stringResource(R.string.panel_lyrics),
+                    selected = onLyricsPage,
+                    showLabel = true,
+                    onClick = { showPage(if (onLyricsPage) NowPlayingPage.Art else NowPlayingPage.Lyrics) },
+                )
+                NowPlayingBarToggle(
+                    icon = Icons.AutoMirrored.Filled.QueueMusic,
+                    label = stringResource(R.string.now_playing_queue_open),
+                    selected = showQueue,
+                    onClick = { showQueue = true },
+                )
+            }
         }
 
         if (showQueue && !isTv) {
@@ -2737,8 +2868,16 @@ private fun NowPlayingMoreMenu(
     onEqualizer: () -> Unit,
     onSpeed: () -> Unit,
     onSleep: () -> Unit,
+    onAddToPlaylist: (() -> Unit)? = null,
 ) {
     androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (onAddToPlaylist != null) {
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text(stringResource(R.string.playlist_add_to)) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null) },
+                onClick = { onDismiss(); onAddToPlaylist() },
+            )
+        }
         androidx.compose.material3.DropdownMenuItem(
             text = { Text(stringResource(R.string.equalizer_title)) },
             leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
@@ -2753,37 +2892,6 @@ private fun NowPlayingMoreMenu(
             text = { Text(stringResource(R.string.sleep_timer_title)) },
             leadingIcon = { Icon(Icons.Default.Bedtime, contentDescription = null) },
             onClick = { onDismiss(); onSleep() },
-        )
-    }
-}
-
-/**
- * The strip that opens the queue: tap it, or flick up from the bottom of the player. A visible
- * grabber makes the upward gesture discoverable rather than hidden.
- */
-@Composable
-private fun QueueHandle(onOpen: () -> Unit) {
-    // Tap only. A drag detector here used to fire on a few pixels of upward movement, so a swipe
-    // aimed at the artwork could pop the queue open instead of turning to the lyrics.
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable { onOpen() }
-            .padding(vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier
-                .size(width = 36.dp, height = 4.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)),
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            stringResource(R.string.panel_up_next),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -2873,28 +2981,6 @@ private fun SeekBar(
 }
 
 private enum class NowPlayingPage { Art, Lyrics }
-
-/** Which page of the Now Playing pager is showing — artwork, lyrics or the queue. */
-@Composable
-private fun PagerDots(count: Int, current: Int) {
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        repeat(count) { index ->
-            Box(
-                Modifier
-                    .size(if (index == current) 8.dp else 6.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (index == current) MaterialTheme.colorScheme.onSurface
-                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
-                    ),
-            )
-        }
-    }
-}
 
 @Composable
 private fun NowPlayingPanelChip(label: String, selected: Boolean, onClick: () -> Unit) {

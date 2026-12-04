@@ -5,6 +5,20 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 
 ## [Unreleased]
 
+## [0.2.6]
+
+### Added
+- **Android app: in-app updates.** Copies installed from Google Play download new versions in the
+  background and offer "Restart" when ready; a release marked urgent in Play installs before the app
+  continues. Copies from GitHub are unaffected.
+
+### Changed
+- **Android app: a cleaner Now Playing.** For videos, a Music / Video switch sits in the top bar
+  instead of over the picture, and videos fill the width at their own shape. A bottom bar holds
+  where it plays (output and cast), a labelled **Lyrics** button and **Up next**; the heart and
+  download sit beside the title, and Add to playlist moved into the ⋮ menu. Cover and lyrics still
+  swap with a sideways swipe.
+
 ## [0.2.5]
 
 ### Added

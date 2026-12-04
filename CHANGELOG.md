@@ -5,6 +5,8 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 
 ## [Unreleased]
 
+## [0.2.5]
+
 ### Added
 - **Android app: play on any device.** The app saves what you're playing to your Resona Server
   and offers "Continue from <device>" for what you left on another phone or browser. Starting

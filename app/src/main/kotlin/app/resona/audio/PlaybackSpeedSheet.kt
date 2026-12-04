@@ -1,21 +1,14 @@
 package app.resona.audio
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -34,7 +27,6 @@ private val PRESETS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
  * Playback speed control. Pitch is left natural — only the tempo changes (ExoPlayer's Sonic
  * time-stretch). Applies live via [onSpeedChange] and the caller persists it.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaybackSpeedSheet(
     initialSpeed: Float,
@@ -49,11 +41,9 @@ fun PlaybackSpeedSheet(
         onSpeedChange(speed)
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
+    val tv = app.resona.core.designsystem.LocalResonaTv.current
+    app.resona.ui.AdaptiveSheet(onDismiss) {
+        Column(Modifier.fillMaxWidth()) {
             Text(
                 stringResource(R.string.speed_title),
                 style = MaterialTheme.typography.titleLarge,
@@ -71,22 +61,27 @@ fun PlaybackSpeedSheet(
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
             )
-            Slider(
-                value = speed,
-                onValueChange = ::set,
-                valueRange = 0.5f..3f,
-                steps = 49,
-            )
+            // A slider is fiddly with a remote: on TV the presets are the control.
+            if (!tv) {
+                Slider(
+                    value = speed,
+                    onValueChange = ::set,
+                    valueRange = 0.5f..3f,
+                    steps = 49,
+                )
+            }
             Spacer(Modifier.height(12.dp))
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            androidx.compose.foundation.layout.FlowRow(
+                Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 PRESETS.forEach { preset ->
-                    FilterChip(
+                    app.resona.core.designsystem.ResonaPillButton(
+                        if (preset == 1f) stringResource(R.string.speed_normal) else "%.2f×".format(preset),
+                        null,
+                        { set(preset) },
                         selected = kotlin.math.abs(speed - preset) < 0.001f,
-                        onClick = { set(preset) },
-                        label = { Text(if (preset == 1f) stringResource(R.string.speed_normal) else "%.2f×".format(preset)) },
                     )
                 }
             }

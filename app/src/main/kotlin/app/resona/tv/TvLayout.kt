@@ -72,7 +72,8 @@ internal fun TvTwoPane(
 ) {
     Row(modifier.fillMaxSize()) {
         Column(
-            Modifier.width(leftWidth).fillMaxHeight().padding(top = 8.dp, end = 36.dp),
+            // A small start inset leaves room for a focused button's lift, which the page would clip.
+            Modifier.width(leftWidth).fillMaxHeight().padding(start = 10.dp, top = 8.dp, end = 30.dp),
             // Top-aligned: pages read from the top like the rest of the TV, and the pane does not
             // jump around as its content (filters, selection actions) changes height.
             verticalArrangement = Arrangement.Top,

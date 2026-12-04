@@ -19,7 +19,10 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
     and every action (Like, Add to list, Up next, Full screen, Sleep, Speed, Equalizer, More) as a
     labelled button across the full width.
   - **Album, playlist, artist and song-list pages** get a round back button, a larger title, a
-    wide Play button with Shuffle beside it, and song rows that turn white when focused.
+    wide Play button with Shuffle beside it, sort, select and filter controls as large buttons, and
+    song rows that turn white when focused.
+  - **Sleep timer and playback speed** open as a centred panel with large buttons (no drag handle to
+    land on first); Back closes it.
 - **Phone: a consistent refresh.** Home opens on a Continue listening card (Resume, Shuffle, Open
   album). Now Playing gets the same Song · Video · Lyrics switch, a full-width transport and a bottom
   row for output, Add, Sleep and Up next. Settings and Library use grouped lists with coloured icon

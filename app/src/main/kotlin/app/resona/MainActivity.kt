@@ -97,6 +97,8 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.foundation.layout.ColumnScope
@@ -3126,7 +3128,8 @@ private enum class NowPlayingPage { Art, Lyrics }
 
 @Composable
 private fun NowPlayingPanelChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    androidx.compose.material3.FilterChip(selected = selected, onClick = onClick, label = { Text(label, maxLines = 1, softWrap = false) })
+    // Same pill as every other filter, so TV focus is white and the chosen filter mint.
+    app.resona.core.designsystem.ResonaPillButton(label, null, onClick, selected = selected)
 }
 
 @Composable
@@ -3288,7 +3291,8 @@ private fun MediaListRow(
     val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val focused = app.resona.core.designsystem.rememberFocusState(interaction)
     val tv = app.resona.core.designsystem.LocalResonaTv.current
-    val scale by androidx.compose.animation.core.animateFloatAsState(if (focused) 1.02f else 1f, label = "row-lift")
+    // Rows fill the list width, so a scale lift would be clipped at its edge: colour + shadow only.
+    val scale = 1f
     val shape = RoundedCornerShape(if (tv) 14.dp else 8.dp)
     val focusText = Color(0xFF0D0F0E)
     Row(
@@ -3931,12 +3935,13 @@ private fun ArtistDetailScreen(
                         },
                         extra = {
                             Spacer(Modifier.height(16.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.padding(start = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 NowPlayingPanelChip(stringResource(R.string.search_albums), filter == "albums") { filter = "albums" }
                                 NowPlayingPanelChip(stringResource(R.string.section_tracks), filter == "songs") { filter = "songs" }
                             }
                             if (failed) {
-                                TextButton(onClick = { retry++ }) { Text(stringResource(R.string.action_retry)) }
+                                Spacer(Modifier.height(10.dp))
+                                app.resona.core.designsystem.ResonaPillButton(stringResource(R.string.action_retry), Icons.Filled.Refresh, { retry++ }, modifier = Modifier.padding(start = 4.dp))
                             }
                         },
                     )
@@ -4539,17 +4544,19 @@ private fun TrackListDetailScreen(
                             SongSortButton(sort, { sort = it }, R.string.sort_playlist_order, labelled = true)
                             header?.invoke()
                             if (onUndo != null && canUndo) {
-                                TextButton(onClick = { onUndo() }) { Text(stringResource(R.string.action_undo)) }
+                                Spacer(Modifier.height(10.dp))
+                                app.resona.core.designsystem.ResonaPillButton(stringResource(R.string.action_undo), Icons.AutoMirrored.Filled.Undo, { onUndo() }, modifier = Modifier.padding(start = 4.dp))
                             }
                             if (bulkMode && onBulkDelete != null && current != null) {
+                                Spacer(Modifier.height(10.dp))
+                                Text(stringResource(R.string.bulk_selected, selected.size), Modifier.padding(start = 4.dp), fontSize = 17.sp)
                                 Spacer(Modifier.height(8.dp))
-                                Text(stringResource(R.string.bulk_selected, selected.size))
-                                Row {
-                                    TextButton(onClick = { bulkMode = false; selected.clear() }) {
-                                        Text(stringResource(R.string.bulk_clear_selection))
-                                    }
-                                    TextButton(
-                                        onClick = {
+                                Column(Modifier.padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    app.resona.core.designsystem.ResonaPillButton(stringResource(R.string.bulk_clear_selection), Icons.Default.Close, { bulkMode = false; selected.clear() })
+                                    app.resona.core.designsystem.ResonaPillButton(
+                                        stringResource(R.string.bulk_delete_selected, selected.size),
+                                        Icons.Default.Delete,
+                                        {
                                             val indexes = selected.toSet()
                                             tracks = app.resona.playback.removeIndices(current, indexes)
                                             selected.clear()
@@ -4557,7 +4564,7 @@ private fun TrackListDetailScreen(
                                             scope.launch { onBulkDelete(indexes) }
                                         },
                                         enabled = selected.isNotEmpty(),
-                                    ) { Text(stringResource(R.string.bulk_delete_selected, selected.size)) }
+                                    )
                                 }
                             }
                         },
@@ -5337,32 +5344,34 @@ private fun AllSongsScreen(
                         onPlay = { if (selecting && chosen.isNotEmpty()) { onPlay(chosen, 0); clearSelection() } else onPlay(rows, 0) },
                         onShuffle = { onPlay(rows.shuffled(), 0) },
                         extra = {
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(18.dp))
                             SongSortButton(sort, { sort = it }, R.string.sort_title_az, labelled = true)
                             if (rows.isEmpty() || (onAddToPlaylist == null && onDownload == null)) return@TvDetailIdentity
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(10.dp))
                             if (!selecting) {
-                                TextButton(onClick = { selectMode = true }) {
-                                    Icon(Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Text(stringResource(R.string.bulk_select), Modifier.padding(start = 6.dp))
-                                }
+                                app.resona.core.designsystem.ResonaPillButton(
+                                    stringResource(R.string.bulk_select), Icons.Default.Checklist, { selectMode = true },
+                                    modifier = Modifier.padding(start = 4.dp),
+                                )
                             } else {
                                 val allSelected = selected.size == rows.size
-                                TextButton(onClick = {
-                                    if (allSelected) selected.clear()
-                                    else rows.forEach { if (it.recordingId !in selected) selected.add(it.recordingId) }
-                                }) { Text(stringResource(if (allSelected) R.string.unselect_all else R.string.select_all)) }
-                                Row {
-                                    if (onAddToPlaylist != null) {
-                                        TextButton(onClick = { onAddToPlaylist(chosen) }, enabled = chosen.isNotEmpty()) {
-                                            Text(stringResource(R.string.selection_add_to_playlist))
-                                        }
-                                    }
-                                    if (onDownload != null) {
-                                        TextButton(onClick = { onDownload(chosen); clearSelection() }, enabled = chosen.isNotEmpty()) {
-                                            Text(stringResource(R.string.selection_download))
-                                        }
-                                    }
+                                Column(Modifier.padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    app.resona.core.designsystem.ResonaPillButton(
+                                        stringResource(if (allSelected) R.string.unselect_all else R.string.select_all),
+                                        Icons.Default.Checklist,
+                                        {
+                                            if (allSelected) selected.clear()
+                                            else rows.forEach { if (it.recordingId !in selected) selected.add(it.recordingId) }
+                                        },
+                                    )
+                                    if (onAddToPlaylist != null) app.resona.core.designsystem.ResonaPillButton(
+                                        stringResource(R.string.selection_add_to_playlist), Icons.AutoMirrored.Filled.PlaylistAdd,
+                                        { onAddToPlaylist(chosen) }, enabled = chosen.isNotEmpty(),
+                                    )
+                                    if (onDownload != null) app.resona.core.designsystem.ResonaPillButton(
+                                        stringResource(R.string.selection_download), Icons.Default.Download,
+                                        { onDownload(chosen); clearSelection() }, enabled = chosen.isNotEmpty(),
+                                    )
                                 }
                             }
                         },
@@ -6169,7 +6178,8 @@ private fun TrackRow(
         val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
         val focused = app.resona.core.designsystem.rememberFocusState(interaction)
         val tv = app.resona.core.designsystem.LocalResonaTv.current
-        val scale by androidx.compose.animation.core.animateFloatAsState(if (focused) 1.02f else 1f, label = "track-lift")
+        // Rows fill the list width, so a scale lift would be clipped at its edge: colour + shadow only.
+        val scale = 1f
         val shape = RoundedCornerShape(if (tv) 14.dp else 10.dp)
         Row(
             modifier = Modifier.fillMaxWidth()
@@ -6497,10 +6507,12 @@ private fun SongSortButton(
     var open by remember { mutableStateOf(false) }
     Box {
         if (labelled) {
-            TextButton(onClick = { open = true }) {
-                Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text(stringResource(R.string.sort_by, stringResource(sort.label(defaultLabel))), Modifier.padding(start = 8.dp))
-            }
+            app.resona.core.designsystem.ResonaPillButton(
+                stringResource(R.string.sort_by, stringResource(sort.label(defaultLabel))),
+                Icons.AutoMirrored.Filled.Sort,
+                { open = true },
+                modifier = Modifier.padding(start = 4.dp),
+            )
         } else {
             IconButton(onClick = { open = true }) {
                 Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = stringResource(R.string.sort_songs))

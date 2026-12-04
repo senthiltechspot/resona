@@ -103,6 +103,10 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.CloseFullscreen
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Visibility
@@ -2276,18 +2280,66 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
     }
 }
 
-/** Full-screen video surface for video tracks — Media3 `PlayerView` bound to the controller. */
+/**
+ * Video surface for video tracks — Media3 `PlayerView` bound to the controller. With
+ * [onFullscreen], its controls show a full-screen button ([fullscreen] picks its icon). [onView]
+ * hands out the view so the ambient backdrop can sample its frames.
+ */
 @Composable
-private fun VideoPlayerSurface(controller: MediaController, modifier: Modifier = Modifier) {
+private fun VideoPlayerSurface(
+    controller: MediaController,
+    modifier: Modifier = Modifier,
+    fullscreen: Boolean = false,
+    onFullscreen: (() -> Unit)? = null,
+    onView: (androidx.media3.ui.PlayerView?) -> Unit = {},
+) {
+    val latestOnFullscreen by androidx.compose.runtime.rememberUpdatedState(onFullscreen)
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { context ->
             androidx.media3.ui.PlayerView(context).apply {
                 setPlayer(controller)
                 keepScreenOn = true
+                if (onFullscreen != null) {
+                    setFullscreenButtonState(fullscreen)
+                    setFullscreenButtonClickListener { latestOnFullscreen?.invoke() }
+                }
+                onView(this)
             }
         },
+        // Hand the picture back to whichever surface takes over (inline <-> full screen).
+        onRelease = { view -> onView(null); view.player = null },
         modifier = modifier,
     )
+}
+
+/** Full-screen video: edge to edge, system bars hidden, turned sideways for a landscape video. */
+@Composable
+private fun FullscreenVideo(controller: MediaController, onExit: () -> Unit) {
+    val context = LocalContext.current
+    val activity = remember(context) {
+        var c = context
+        while (c is android.content.ContextWrapper && c !is android.app.Activity) c = c.baseContext
+        c as? android.app.Activity
+    }
+    BackHandler(onBack = onExit)
+    DisposableEffect(activity) {
+        val window = activity?.window
+        val insets = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, it.decorView) }
+        insets?.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        insets?.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        val previous = activity?.requestedOrientation
+        val size = controller.videoSize
+        if (size.width > 0 && size.width * size.pixelWidthHeightRatio > size.height) {
+            activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+        onDispose {
+            insets?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            if (previous != null) activity.requestedOrientation = previous
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        VideoPlayerSurface(controller, Modifier.fillMaxSize(), fullscreen = true, onFullscreen = onExit)
+    }
 }
 
 /**
@@ -2440,6 +2492,18 @@ private fun NowPlayingScreen(
     val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     var tvPanel by remember { mutableStateOf(NowPlayingPage.Art) }
     val isVideo = nowPlaying.mimeType?.startsWith("video/") == true
+    // Full screen (edge to edge, sideways) and expanded (the video across the whole width).
+    var videoFullscreen by rememberSaveable { mutableStateOf(false) }
+    var videoExpanded by rememberSaveable { mutableStateOf(false) }
+    if (!isVideo || musicMode) { videoFullscreen = false }
+    // The backdrop glows with what's on screen: the video's frames, or the cover.
+    var videoView by remember { mutableStateOf<androidx.media3.ui.PlayerView?>(null) }
+    var videoFrame by remember(nowPlaying.title, nowPlaying.artworkUrl) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    val coverGlow = app.resona.playback.rememberArtworkAmbient(nowPlaying.artworkUrl)
+    if (isVideo && !musicMode && !videoFullscreen) {
+        app.resona.playback.VideoFrameSampler(videoView, controller) { videoFrame = it }
+    }
+    val glow = if (isVideo && !musicMode) videoFrame ?: coverGlow else coverGlow
     val onLyricsPage = pages.getOrNull(pagerState.currentPage) == NowPlayingPage.Lyrics
     fun showPage(page: NowPlayingPage) {
         scope.launch { pagerState.animateScrollToPage(pages.indexOf(page)) }
@@ -2453,6 +2517,14 @@ private fun NowPlayingScreen(
                 } else {
                     Text(stringResource(R.string.now_playing_title), style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (isVideo && !musicMode) {
+                IconButton(onClick = { videoExpanded = !videoExpanded }) {
+                    Icon(
+                        if (videoExpanded) Icons.Default.CloseFullscreen else Icons.Default.OpenInFull,
+                        contentDescription = stringResource(if (videoExpanded) R.string.video_shrink else R.string.video_expand),
+                    )
                 }
             }
             Box {
@@ -2643,21 +2715,17 @@ private fun NowPlayingScreen(
         }
     }
 
+    val backdropColor = MaterialTheme.colorScheme.background
     androidx.compose.material3.Surface(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.background),
-                ),
-            )
             .graphicsLayer { translationY = dismissOffset.value }
             .pointerInput(Unit) {
                 kotlinx.coroutines.coroutineScope {
                     detectVerticalDragGestures(
                     onVerticalDrag = { change, amount ->
                         change.consume()
-                        if (amount > 0f || dismissOffset.value > 0f) {
+                        if (!videoFullscreen && (amount > 0f || dismissOffset.value > 0f)) {
                             launch { dismissOffset.snapTo((dismissOffset.value + amount).coerceAtLeast(0f)) }
                         }
                     },
@@ -2680,6 +2748,7 @@ private fun NowPlayingScreen(
         // inside inherits Color.Unspecified and paints near-black on the dark gradient.
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
+        app.resona.playback.AmbientBackdrop(glow, backdropColor)
         BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         val artworkSize = minOf(maxWidth - 48.dp, maxHeight * 0.42f).coerceAtLeast(64.dp)
         if (isTv) {
@@ -2702,7 +2771,7 @@ private fun NowPlayingScreen(
                         }
                         tvPanel == NowPlayingPage.Lyrics -> LyricsPanel(lyrics, positionMs)
                         else -> if (nowPlaying.mimeType?.startsWith("video/") == true && !musicMode) {
-                            VideoPlayerSurface(controller, Modifier.size(tvArtSize).clip(RoundedCornerShape(12.dp)))
+                            VideoPlayerSurface(controller, Modifier.size(tvArtSize).clip(RoundedCornerShape(12.dp)), onView = { videoView = it })
                         } else {
                             Artwork(
                                 nowPlaying.title,
@@ -2763,9 +2832,18 @@ private fun NowPlayingScreen(
             topBar()
             failureNotice()
             // Cover and lyrics share one space: swipe sideways, or tap Lyrics in the bottom bar.
+            // Expanded video: the pager reaches past the side margins so the picture runs edge to edge.
+            val edgeToEdge = videoExpanded && isVideo && !musicMode
             androidx.compose.foundation.pager.HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                modifier = Modifier.fillMaxWidth().weight(1f).then(
+                    if (edgeToEdge) Modifier.layout { measurable, constraints ->
+                        val extra = 48.dp.roundToPx()
+                        val wide = constraints.maxWidth + extra
+                        val placeable = measurable.measure(constraints.copy(minWidth = wide, maxWidth = wide))
+                        layout(constraints.maxWidth, placeable.height) { placeable.place(-extra / 2, 0) }
+                    } else Modifier,
+                ),
                 pageSpacing = 16.dp,
             ) { pageIndex ->
                 when (pages[pageIndex]) {
@@ -2783,17 +2861,25 @@ private fun NowPlayingScreen(
                             } else {
                                 16f / 9f
                             }
-                            VideoPlayerSurface(
-                                controller,
-                                Modifier.fillMaxWidth().heightIn(max = artworkSize).aspectRatio(ratio, matchHeightConstraintsFirst = false)
-                                    .shadow(24.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
-                                    .clip(shape).background(Color.Black),
-                            )
+                            if (!videoFullscreen) {
+                                // Expanded: edge to edge and as tall as the space allows.
+                                val videoShape = if (videoExpanded) RoundedCornerShape(0.dp) else shape
+                                VideoPlayerSurface(
+                                    controller,
+                                    (if (videoExpanded && ratio < 1f) Modifier.fillMaxHeight().aspectRatio(ratio, matchHeightConstraintsFirst = true)
+                                    else if (videoExpanded) Modifier.fillMaxWidth().aspectRatio(ratio, matchHeightConstraintsFirst = false)
+                                    else Modifier.fillMaxWidth().heightIn(max = artworkSize).aspectRatio(ratio, matchHeightConstraintsFirst = false))
+                                        .shadow(24.dp, videoShape, ambientColor = Color.Black, spotColor = Color.Black)
+                                        .clip(videoShape).background(Color.Black),
+                                    onFullscreen = { videoFullscreen = true },
+                                    onView = { videoView = it },
+                                )
+                            }
                         } else {
                             Artwork(nowPlaying.title, artModifier, url = nowPlaying.artworkUrl)
                         }
                     }
-                    NowPlayingPage.Lyrics -> LyricsPanel(lyrics, positionMs)
+                    NowPlayingPage.Lyrics -> Box(Modifier.padding(horizontal = if (edgeToEdge) 24.dp else 0.dp)) { LyricsPanel(lyrics, positionMs) }
                 }
             }
             Spacer(Modifier.height(20.dp))
@@ -2857,6 +2943,7 @@ private fun NowPlayingScreen(
             app.resona.audio.SleepTimerSheet(onDismiss = { showSleepSheet = false })
         }
     }
+    if (videoFullscreen) FullscreenVideo(controller, onExit = { videoFullscreen = false })
 }
 }
 

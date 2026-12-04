@@ -321,4 +321,6 @@
     <string name="update_ready">Update downloaded. Restart Resona to use the new version.</string>
     <string name="update_later">Later</string>
     <string name="update_restart">Restart</string>
+    <string name="video_expand">Expand video</string>
+    <string name="video_shrink">Shrink video</string>
 </resources>

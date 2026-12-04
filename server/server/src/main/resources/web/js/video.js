@@ -13,7 +13,7 @@ const VideoView = (() => {
   // --- per-viewer conveniences in localStorage (all optional) ------------------------------
   const readJson = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') || d; } catch (e) { return d; } };
   const writeJson = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } };
-  const prefs = () => Object.assign({ autoplay: true, theatre: false, subLang: null, rate: 1 }, readJson(PREFS_KEY, {}));
+  const prefs = () => Object.assign({ autoplay: true, theatre: false, subLang: null, rate: 1, ambient: true }, readJson(PREFS_KEY, {}));
   const setPref = (k, v) => { const p = prefs(); p[k] = v; writeJson(PREFS_KEY, p); };
   function resumeOf(id) { const r = readJson(RESUME_KEY, {})[id]; return r && r.ms ? r : null; }
   function saveResume(track, ms, durMs) {
@@ -42,6 +42,51 @@ const VideoView = (() => {
     refs = {};
   }
 
+  // --- ambient light ---------------------------------------------------------------------------
+  /**
+   * Paints the video's own colours behind it (a tiny canvas, blurred by CSS) and tints the page
+   * header to match, like a TV's ambient light. Each paint blends into the last, so scene changes
+   * glow over instead of flashing. Paused, hidden or switched off, it stops repainting.
+   */
+  function ambient(canvas, track) {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return () => {};
+    const slow = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    canvas.classList.toggle('off', !prefs().ambient);
+    let timer = 0;
+    let first = true;
+    let lastTint = 0;
+    const paint = () => {
+      if (!prefs().ambient || video.readyState < 2 || document.visibilityState === 'hidden') return;
+      try {
+        ctx.globalAlpha = first ? 1 : 0.35;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        first = false;
+        if (Date.now() - lastTint > 1500) { lastTint = Date.now(); tintFrom(ctx, canvas); }
+      } catch (e) { /* a frame we may not read: keep the last glow */ }
+    };
+    const loop = () => { if (!video.paused || first) paint(); timer = setTimeout(loop, slow ? 3000 : 220); };
+    const once = () => { paint(); };
+    loop();
+    video.addEventListener('loadeddata', once);
+    video.addEventListener('seeked', once);
+    return () => {
+      clearTimeout(timer);
+      video.removeEventListener('loadeddata', once);
+      video.removeEventListener('seeked', once);
+    };
+  }
+  /** The frame's average colour, darkened behind white text, as the page header tint. */
+  function tintFrom(ctx, canvas) {
+    const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < d.length; i += 16) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+    if (!n) return;
+    r /= n; g /= n; b /= n;
+    const k = Math.min(1, 110 / Math.max(1, Math.max(r, g, b)));
+    Library.setTint('rgb(' + Math.round(r * k) + ' ' + Math.round(g * k) + ' ' + Math.round(b * k) + ')');
+  }
+
   // --- the player page -------------------------------------------------------------------------
   async function open(trackId) {
     leave();
@@ -53,9 +98,16 @@ const VideoView = (() => {
       v.append(R.el('div', 'empty', [R.icon('video', 'lg'), R.el('h3', null, 'Video not found'), R.el('a', 'btn', 'All videos', { href: '#/videos' })]));
       return;
     }
-    active = true;
     const cur = Player.current();
-    if (!cur || cur.id !== track.id) {
+    if (cur && cur.id !== track.id) {
+      // Something else is playing (back/forward to an old video, or another device was continued
+      // here): show what is actually playing rather than swapping the queue for this old page's.
+      location.replace(R.isVideo(cur) ? '#/video/' + encodeURIComponent(cur.id) : '#/now-playing');
+      return;
+    }
+    active = true;
+    if (!cur) {
+      // Opened from a link or a reload: start this video.
       const vids = Library.state.tracks.filter(R.isVideo);
       Player.playList(vids, Math.max(0, vids.findIndex((x) => x.id === track.id)));
     }
@@ -107,7 +159,9 @@ const VideoView = (() => {
     autoplay.addEventListener('change', () => setPref('autoplay', autoplay.checked));
     const upList = R.el('div', 'vup-list');
     const aside = R.el('aside', 'vup', [R.el('div', 'section-head', [R.el('h2', null, 'Up next'), R.el('label', 'vswitch', ['Autoplay', autoplay])]), upList]);
-    v.append(R.el('div', 'vpage', [R.el('div', 'vmain', [shell, info, keys]), aside]));
+    const glow = R.el('canvas', 'vambient', null, { width: '32', height: '18', 'aria-hidden': 'true' });
+    const stage = R.el('div', 'vstage', [glow, shell]);
+    v.append(R.el('div', 'vpage', [R.el('div', 'vmain', [stage, info, keys]), aside]));
     Player.showVideo(); // back from the background: the picture takes over from the sound-only player
 
     // --- state wiring --------------------------------------------------------------------------
@@ -115,6 +169,7 @@ const VideoView = (() => {
     const applyTheatre = (on) => { main.classList.toggle('theatre', on); theatreBtn.classList.toggle('on', on); setPref('theatre', on); };
     applyTheatre(p.theatre);
     Player.setAutoAdvance(() => prefs().autoplay);
+    cleanup.push(ambient(glow, track));
     video.playbackRate = p.rate || 1;
     // After switching from the song, the position carries over instead of the video's own resume point.
     if (resume && video.currentTime < 1 && !Player.justSwitched()) {
@@ -285,6 +340,10 @@ const VideoView = (() => {
       const speeds = R.el('div', 'vmenu-speeds');
       [0.5, 0.75, 1, 1.25, 1.5, 2].forEach((r) => speeds.append(R.el('button', 'chip' + (video.playbackRate === r ? ' active' : ''), r + '×', { type: 'button', onclick: () => { video.playbackRate = r; setPref('rate', r); openMenu(); } })));
       menu.append(speeds);
+      menu.append(R.el('div', 'vmenu-head', 'Ambient light'));
+      const amb = prefs().ambient;
+      menu.append(opt('On', amb, () => { setPref('ambient', true); glow.classList.remove('off'); }));
+      menu.append(opt('Off', !amb, () => { setPref('ambient', false); glow.classList.add('off'); }));
       menu.classList.remove('hidden');
     }
     gearBtn.addEventListener('click', (e) => { e.stopPropagation(); if (menu.classList.contains('hidden')) openMenu(); else menu.classList.add('hidden'); });
@@ -309,7 +368,10 @@ const VideoView = (() => {
     cleanup.push(Player.on('queue', renderUpNext));
     cleanup.push(Player.on('track', (t) => {
       if (!active) return;
-      if (t && R.isVideo(t) && t.id !== track.id) { history.replaceState(null, '', '#/video/' + encodeURIComponent(t.id)); open(t.id); }
+      if (!t || t.id === track.id) return;
+      // Keep the address in step with what plays, so back/forward and reloads land on it.
+      if (R.isVideo(t)) { history.replaceState(null, '', '#/video/' + encodeURIComponent(t.id)); open(t.id); }
+      else location.replace('#/now-playing');
     }));
 
     // --- keyboard ------------------------------------------------------------------------------

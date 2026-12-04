@@ -309,4 +309,6 @@
     <string name="update_ready">புதுப்பிப்பு பதிவிறக்கப்பட்டது. புதிய பதிப்பைப் பயன்படுத்த Resona-வை மறுதொடக்கம் செய்யவும்.</string>
     <string name="update_later">பிறகு</string>
     <string name="update_restart">மறுதொடக்கம்</string>
+    <string name="video_expand">வீடியோவைப் பெரிதாக்கு</string>
+    <string name="video_shrink">வீடியோவைச் சிறிதாக்கு</string>
 </resources>

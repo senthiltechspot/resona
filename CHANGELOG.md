@@ -5,6 +5,19 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 
 ## [Unreleased]
 
+### Added
+- **Ambient light.** The Now Playing screen in the app, and the web player's video page, glow with
+  the colours of what's playing: the video's current picture, or the cover for songs. On the web it
+  can be switched off in the video's settings menu.
+- **Android app: full-screen and expanded video.** The video's controls gain a full-screen button
+  (landscape, edge to edge, system bars hidden; Back returns), and a new expand button in the top
+  bar runs the video across the whole width.
+
+### Fixed
+- **Web player: the address follows what plays.** Going back to an earlier video page no longer
+  starts that old video and its list, and switching to a song (or continuing one from another
+  device) moves the address to Now Playing, so the title and the sound always match.
+
 ## [0.2.7]
 
 ### Fixed

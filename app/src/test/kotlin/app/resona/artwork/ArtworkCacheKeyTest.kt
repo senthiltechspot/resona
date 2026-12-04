@@ -34,5 +34,7 @@ class ArtworkCacheKeyTest {
         val cover2 = "https://music.example/api/library/album-cover?token=tok-2&albumId=album%3Aa%7Cb"
         assertEquals(artworkCacheKey(cover1), artworkCacheKey(cover2))
         assertNotEquals(artworkCacheKey(thumb1), artworkCacheKey(cover1))
+        // A resized copy is a different image from the original.
+        assertNotEquals(artworkCacheKey(cover1), artworkCacheKey("$cover1&size=720"))
     }
 }

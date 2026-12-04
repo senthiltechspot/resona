@@ -129,6 +129,8 @@ internal fun TvCard(
     current: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     overlay: (@Composable BoxScope.() -> Unit)? = null,
+    /** This card's album/artist/track is what's playing: badge on the art, accent title. */
+    live: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -147,6 +149,9 @@ internal fun TvCard(
         Box(Modifier.size(width).tvFocusFrame(focused, shape).clip(shape)) {
             ResonaArtwork(seed = title, modifier = Modifier.fillMaxSize(), url = artworkUrl)
             overlay?.invoke(this)
+            if (live) app.resona.ui.LiveBadge(
+                Modifier.align(if (circle) Alignment.BottomCenter else Alignment.TopStart).padding(8.dp),
+            )
         }
         Spacer(Modifier.height(10.dp))
         Text(
@@ -154,7 +159,7 @@ internal fun TvCard(
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.SemiBold,
             color = when {
-                current -> MaterialTheme.colorScheme.primary
+                current || live -> MaterialTheme.colorScheme.primary
                 focused -> MaterialTheme.colorScheme.onSurface
                 else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
             },

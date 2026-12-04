@@ -55,7 +55,7 @@ class DefaultResonaDependencies(context: Context) : ResonaDependencies {
                 JellyfinProviderFactory(lan),
                 app.resona.core.provider.filetree.WebDavProviderFactory(lan),
                 app.resona.provider.LocalFolderProviderFactory(appContext),
-                app.resona.provider.ResonaServerProviderFactory(lan),
+                app.resona.provider.ResonaServerProviderFactory(lan, device = { appSettings.playbackDevice }),
             ),
         )
     }

@@ -155,6 +155,8 @@ class ResonaServerClient(
         .build()
 
     companion object {
+        /** Long side, in px, of the artwork the app asks the server for. */
+        const val ART_SIZE = 720
         private val sharedTokens = ConcurrentHashMap<String, String>()
         private val sharedMediaTokens = ConcurrentHashMap<String, Pair<String, Long>>()
         /** Refresh a media token when less than this much of its life is left. */
@@ -256,11 +258,14 @@ class ResonaServerClient(
     fun streamUrl(trackId: String): String =
         buildUrl("/api/tracks/stream", listOf("id" to trackId, "mt" to mediaToken)).toString()
 
+    // Artwork asks for a resized JPEG (the server makes it once and keeps it in memory): embedded
+    // covers are often 1–3 MB, which made grids slow to fill on mobile data. 720 px stays sharp on
+    // the Now Playing screen; rows and cards are smaller still.
     fun thumbnailUrl(trackId: String): String =
-        buildUrl("/api/thumbnails", listOf("trackId" to trackId, "mt" to mediaToken)).toString()
+        buildUrl("/api/thumbnails", listOf("trackId" to trackId, "size" to ART_SIZE.toString(), "mt" to mediaToken)).toString()
 
     fun albumCoverUrl(albumId: String): String =
-        buildUrl("/api/library/album-cover", listOf("albumId" to albumId, "mt" to mediaToken)).toString()
+        buildUrl("/api/library/album-cover", listOf("albumId" to albumId, "size" to ART_SIZE.toString(), "mt" to mediaToken)).toString()
 
     suspend fun albums(): List<ServerAlbum> = getJson("/api/library/albums").map { it.serverAlbum() }
 
@@ -306,6 +311,8 @@ class ResonaServerClient(
     private suspend fun <T> request(
         path: String,
         query: List<Pair<String, String>> = emptyList(),
+        method: String = "GET",
+        jsonBody: String? = null,
         parse: (okhttp3.Response) -> T,
     ): T {
         checkTransportAllowed()
@@ -313,7 +320,9 @@ class ResonaServerClient(
         var tok = ensureToken()
         return withContext(Dispatchers.IO) {
             fun executeWith(tokenToUse: String): Pair<Int, T?> {
-                val req = Request.Builder().url(url).header("Authorization", "Bearer $tokenToUse").build()
+                val req = Request.Builder().url(url).header("Authorization", "Bearer $tokenToUse")
+                    .method(method, jsonBody?.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
+                    .build()
                 http.newCall(req).execute().use { r ->
                     if (r.code == 401) return 401 to null
                     if (!r.isSuccessful) throw ResonaServerHttpException(r.code, r.body?.string())
@@ -346,4 +355,32 @@ class ResonaServerClient(
 
     private suspend fun getBytes(path: String, query: List<Pair<String, String>> = emptyList()): ByteArray? =
         request(path, query) { resp -> resp.body?.bytes() }
+
+    private suspend fun sendJson(method: String, path: String, body: JsonObject): JsonObject? =
+        request(path, method = method, jsonBody = body.toString()) { resp ->
+            resp.body?.string()?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+        }
+
+    // --- listening history and playback sync ---------------------------------------------------
+
+    /** Records a play in the server's history (per device); returns the play's id. */
+    suspend fun reportPlay(trackId: String, playedMs: Long, durationMs: Long, completed: Boolean, deviceId: String, deviceName: String): Long? =
+        sendJson("POST", "/api/history", buildJsonObject {
+            put("trackId", JsonPrimitive(trackId))
+            put("playedMs", JsonPrimitive(playedMs))
+            put("durationMs", JsonPrimitive(durationMs))
+            put("completed", JsonPrimitive(completed))
+            put("client", JsonPrimitive("Android"))
+            put("deviceId", JsonPrimitive(deviceId))
+            put("deviceName", JsonPrimitive(deviceName))
+        })?.long("id")
+
+    /** The user's saved playback (`state` is null when nothing was saved yet). */
+    suspend fun playback(): JsonObject? = getObj("/api/playback")?.get("state") as? JsonObject
+
+    /**
+     * Saves where this device is. Returns the server's save time, or throws
+     * [ResonaServerHttpException] 409 (body names the other device) when another device took over.
+     */
+    suspend fun savePlayback(body: JsonObject): Long? = sendJson("PUT", "/api/playback", body)?.long("updatedAtMs")
 }

@@ -287,4 +287,23 @@
     <string name="sort_album">ஆல்பம்</string>
     <string name="sort_year_newest">வெளியான வருடம் (புதியது முதலில்)</string>
     <string name="sort_duration_longest">நீளம் (நீண்டது முதலில்)</string>
+    <string name="live_playing">இயங்குகிறது</string>
+    <string name="live_paused">இடைநிறுத்தம்</string>
+    <string name="sort_most_songs">அதிக பாடல்கள்</string>
+    <plurals name="album_count">
+        <item quantity="one">%1$d ஆல்பம்</item>
+        <item quantity="other">%1$d ஆல்பங்கள்</item>
+    </plurals>
+    <plurals name="artist_count">
+        <item quantity="one">%1$d கலைஞர்</item>
+        <item quantity="other">%1$d கலைஞர்கள்</item>
+    </plurals>
+    <string name="mode_video">வீடியோ</string>
+    <string name="mode_music">இசை</string>
+    <string name="sync_playing_on">%1$s இல் இயங்குகிறது</string>
+    <string name="sync_play_here">இங்கே இயக்கு</string>
+    <string name="sync_continue_from">%1$s இலிருந்து தொடரவும்</string>
+    <string name="sync_continue">தொடர்</string>
+    <string name="sync_dismiss">மூடு</string>
+    <string name="sync_other_device">வேறு சாதனம்</string>
 </resources>

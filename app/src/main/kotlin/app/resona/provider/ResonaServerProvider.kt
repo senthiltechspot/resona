@@ -22,6 +22,18 @@ import app.resona.core.provider.ProviderConnection
 import app.resona.core.provider.ProviderFailure
 import app.resona.core.provider.ProviderPage
 import app.resona.core.provider.ProviderResult
+import app.resona.core.provider.PlaybackDevice
+import app.resona.core.provider.PlaybackSaveOutcome
+import app.resona.core.provider.PlaybackSyncProvider
+import app.resona.core.provider.ScrobbleProvider
+import app.resona.core.provider.SyncedPlayback
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.longOrNull
 import app.resona.core.provider.TimedLyricLine
 import app.resona.server.ResonaCleartextNotAllowedException
 import app.resona.server.ResonaServerClient
@@ -44,7 +56,8 @@ class ResonaServerProvider(
     val client: ResonaServerClient,
     override val accountId: ProviderAccountId,
     override val displayName: String,
-) : MusicProvider, ArtworkProvider, LyricsProvider, ArtistProvider {
+    private val device: () -> PlaybackDevice = { PlaybackDevice("android-unknown-device", "Android") },
+) : MusicProvider, ArtworkProvider, LyricsProvider, ArtistProvider, ScrobbleProvider, PlaybackSyncProvider {
 
     override val id = ProviderId("resona_server")
 
@@ -54,6 +67,8 @@ class ResonaServerProvider(
         lyrics = Capability.Supported,
         syncedLyrics = Capability.Supported,
         downloads = Capability.Supported,
+        scrobbling = Capability.Supported,
+        playbackSync = Capability.Supported,
     )
 
     private val _connection = MutableStateFlow(ProviderConnection.Offline)
@@ -161,6 +176,76 @@ class ResonaServerProvider(
         val end = (start + page.size).coerceAtMost(items.size)
         return ProviderPage(items.subList(start, end), if (end < items.size) PageCursor(end.toString()) else null, "$key:$start")
     }
+
+    // --- history and playback sync ----------------------------------------------------------------
+
+    override val playbackDevice: PlaybackDevice get() = device()
+
+    override suspend fun reportPlayback(trackId: TrackId, playedAtEpochMs: Long, completed: Boolean): ProviderResult<Unit> =
+        reportPlayback(trackId, playedAtEpochMs, completed, playedMs = 0, durationMs = 0)
+
+    override suspend fun reportPlayback(
+        trackId: TrackId,
+        playedAtEpochMs: Long,
+        completed: Boolean,
+        playedMs: Long,
+        durationMs: Long,
+    ): ProviderResult<Unit> = guarded {
+        val d = device()
+        client.reportPlay(trackId.value, playedMs, durationMs, completed, d.id, d.name)
+        Unit
+    }
+
+    override suspend fun syncedPlayback(): ProviderResult<SyncedPlayback?> = guarded {
+        val obj = client.playback() ?: return@guarded null
+        SyncedPlayback(
+            deviceId = obj.text("deviceId").orEmpty(),
+            deviceName = obj.text("deviceName"),
+            trackId = obj.text("trackId"),
+            positionMs = obj.number("positionMs") ?: 0,
+            playing = (obj["playing"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            queue = (obj["queue"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.text("id") },
+            queueIndex = (obj.number("queueIndex") ?: 0).toInt(),
+            updatedAtMs = obj.number("updatedAtMs") ?: 0,
+        )
+    }
+
+    override suspend fun savePlayback(state: SyncedPlayback, since: Long, takeover: Boolean): ProviderResult<PlaybackSaveOutcome> {
+        val d = device()
+        val body = buildJsonObject {
+            put("deviceId", JsonPrimitive(d.id))
+            put("deviceName", JsonPrimitive(d.name))
+            state.trackId?.let { put("trackId", JsonPrimitive(it)) }
+            put("positionMs", JsonPrimitive(state.positionMs))
+            put("playing", JsonPrimitive(state.playing))
+            put("queue", JsonArray(state.queue.map { JsonPrimitive(it) }))
+            put("queueIndex", JsonPrimitive(state.queueIndex))
+            put("since", JsonPrimitive(since))
+            put("takeover", JsonPrimitive(takeover))
+        }
+        return try {
+            ProviderResult.Success(PlaybackSaveOutcome.Saved(client.savePlayback(body) ?: System.currentTimeMillis()))
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: ResonaServerHttpException) {
+            if (e.status != 409) return failure(e)
+            val info = runCatching { Json.parseToJsonElement(e.message.orEmpty()) as? JsonObject }.getOrNull()
+            ProviderResult.Success(PlaybackSaveOutcome.TakenOver(info?.text("deviceName"), info?.number("updatedAtMs") ?: 0))
+        } catch (t: Throwable) {
+            failure(t)
+        }
+    }
+
+    private inline fun <T> guarded(block: () -> T): ProviderResult<T> = try {
+        ProviderResult.Success(block())
+    } catch (c: CancellationException) {
+        throw c
+    } catch (t: Throwable) {
+        failure(t)
+    }
+
+    private fun JsonObject.text(key: String): String? = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+    private fun JsonObject.number(key: String): Long? = (get(key) as? JsonPrimitive)?.longOrNull
 
     private fun failure(t: Throwable): ProviderResult<Nothing> {
         val reason = when (t) {

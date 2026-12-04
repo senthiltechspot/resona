@@ -299,4 +299,23 @@
     <string name="setup_insecure_tls">Accept self-signed / invalid certificate</string>
     <string name="setup_insecure_tls_warning">Only for a server whose certificate you trust. This turns off certificate checks for this address.</string>
     <string name="setup_encrypted_note">Saved encrypted on this device only.</string>
+    <string name="live_playing">Playing</string>
+    <string name="live_paused">Paused</string>
+    <string name="sort_most_songs">Most songs</string>
+    <plurals name="album_count">
+        <item quantity="one">%1$d album</item>
+        <item quantity="other">%1$d albums</item>
+    </plurals>
+    <plurals name="artist_count">
+        <item quantity="one">%1$d artist</item>
+        <item quantity="other">%1$d artists</item>
+    </plurals>
+    <string name="mode_video">Video</string>
+    <string name="mode_music">Music</string>
+    <string name="sync_playing_on">Playing on %1$s</string>
+    <string name="sync_play_here">Play here</string>
+    <string name="sync_continue_from">Continue from %1$s</string>
+    <string name="sync_continue">Continue</string>
+    <string name="sync_dismiss">Dismiss</string>
+    <string name="sync_other_device">another device</string>
 </resources>

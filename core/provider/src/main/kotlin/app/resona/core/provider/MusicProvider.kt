@@ -21,6 +21,8 @@ data class ProviderCapabilities(
     val downloads: Capability = Capability.Unknown,
     val transcoding: Capability = Capability.Unknown,
     val scrobbling: Capability = Capability.Unknown,
+    /** Continue playback across the user's devices ([PlaybackSyncProvider]). */
+    val playbackSync: Capability = Capability.Unknown,
     val changeFeed: Capability = Capability.Unknown,
 )
 

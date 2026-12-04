@@ -18,11 +18,11 @@ fun artworkCacheKey(url: String): String? {
         }
         path.endsWith("/api/thumbnails") -> {
             val id = parsed.queryParameter("trackId") ?: return null
-            listOf(parsed.scheme, parsed.host, parsed.port.toString(), path, id)
+            listOf(parsed.scheme, parsed.host, parsed.port.toString(), path, id, parsed.queryParameter("size").orEmpty())
         }
         path.endsWith("/api/library/album-cover") -> {
             val id = parsed.queryParameter("albumId") ?: return null
-            listOf(parsed.scheme, parsed.host, parsed.port.toString(), path, id)
+            listOf(parsed.scheme, parsed.host, parsed.port.toString(), path, id, parsed.queryParameter("size").orEmpty())
         }
         else -> return null
     }

@@ -253,7 +253,7 @@ class AllConnectorsTest {
             }
         }
 
-        val factory = ResonaServerProviderFactory { OkHttpClient() }
+        val factory = ResonaServerProviderFactory(clientForHost = { OkHttpClient() })
         val baseUrl = server.url("/").toString().trimEnd('/')
 
         val cleartextBlocked = factory.verify(

@@ -30,6 +30,10 @@ describes what data Resona handles, where it lives, and what it never does.
 - **Your configured server:** browse, search, stream, lyrics, favorites,
   playlists, and scrobble requests go directly to the server you configure.
   HTTPS is the default; cleartext HTTP requires an explicit per-account opt-in.
+  With a Resona Server the app also reports each play (song, listened time) and,
+  while playing, where you are (song, position, queue) so your other devices can
+  continue — tagged with a random id made by the app on first launch and the
+  phone's model name (e.g. "Google Pixel 8"). No hardware or advertising id is used.
 - **Local network discovery:** mDNS/DNS-SD, UDP broadcast, and local subnet port
   sweeps run on your Wi-Fi/LAN only when you open server discovery on the setup
   screen.
@@ -73,8 +77,8 @@ delete it under *History* in the player (one entry or everything). The server's
 admins can see everyone's plays in *Analytics* on the dashboard. Deleting a user
 deletes their history. It never leaves the server.
 
-**Devices and playback sync.** Each browser keeps a random device id (and a name
-like "Chrome on macOS") so your history can show which device a play came from,
+**Devices and playback sync.** Each browser and each Android app install keeps a
+random device id (and a name like "Chrome on macOS" or "Google Pixel 8") so your history can show which device a play came from,
 and so another of your devices can continue what you were playing. The server
 keeps one "now playing" record per user (song, position, queue, device). Only
 you and the server's admins can see your history; only you can read your

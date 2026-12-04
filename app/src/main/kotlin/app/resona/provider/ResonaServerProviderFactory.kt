@@ -24,6 +24,8 @@ import java.io.IOException
 /** Registers the self-hosted Resona Server as a connectable provider (P-F). */
 class ResonaServerProviderFactory(
     private val clientForHost: (String) -> okhttp3.OkHttpClient? = { null },
+    /** This install's id and name for history and "Playing on …" (lazy: read from settings). */
+    private val device: () -> app.resona.core.provider.PlaybackDevice = { app.resona.core.provider.PlaybackDevice("android-unknown-device", "Android") },
 ) : ProviderFactory {
 
     override val descriptor = ProviderDescriptor(
@@ -63,6 +65,7 @@ class ResonaServerProviderFactory(
             ),
             accountId = ProviderAccountId(account.id),
             displayName = account.displayName,
+            device = device,
         )
     }
 

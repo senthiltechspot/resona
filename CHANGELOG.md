@@ -3,6 +3,25 @@
 All notable changes to Resona. Versions follow [semantic versioning](https://semver.org/);
 the server and the Android app share one version (`resonaVersion` in `gradle.properties`).
 
+## [Unreleased]
+
+### Added
+- **Android app: play on any device.** The app saves what you're playing to your Resona Server
+  and offers "Continue from <device>" for what you left on another phone or browser. Starting
+  playback on one device pauses the other ("Playing on …" with "Play here").
+- **Android app: history per device.** Plays are reported to the Resona Server with the phone's
+  name and how long you listened, so they appear in your history and the admin play log by device.
+- **Android app: Albums and Artists** pages in Library, with a remembered sort (recently added,
+  A–Z, artist, year, most songs).
+- **Android app: listen to a video as music.** Now Playing has a Video / Music switch for video
+  files; Music turns the picture off and shows the cover, with lyrics a swipe away.
+
+### Changed
+- Android app: album, artist and quick-access cards show a live "Playing / Paused" badge for what
+  is playing, as song rows already did.
+- Android app: artwork is requested at 720 px instead of the full-size original (often 1–3 MB),
+  so covers load much faster on mobile data.
+
 ## [0.2.4]
 
 ### Changed

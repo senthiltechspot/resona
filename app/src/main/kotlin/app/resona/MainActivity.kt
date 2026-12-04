@@ -120,6 +120,7 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -1351,7 +1352,7 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
             pauseAccrual()
             if (id != null && accruedMs >= 3_000) {
                 recordHistory(dependencies, scope, id, accruedMs, completed)
-                scrobbleIfSupported(provider, libraryTracks, scope, id, completed)
+                scrobbleIfSupported(provider, libraryTracks, scope, id, completed, accruedMs)
             }
             accruedMs = 0L
         }
@@ -1455,7 +1456,7 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
 
     fun playTrack(track: Track) = playTracks(listOf(track), 0)
 
-    fun playLibrary(rows: List<LibraryTrackRow>, startIndex: Int) {
+    fun playLibrary(rows: List<LibraryTrackRow>, startIndex: Int, startPositionMs: Long = 0L) {
         if (controller == null || rows.isEmpty()) return
         rememberIdentity(rows)
         rows.getOrNull(startIndex.coerceIn(0, rows.lastIndex))?.let {
@@ -1466,11 +1467,73 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
         startProgressiveQueue(
             startIndex = startIndex,
             count = rows.size,
-            startPositionMs = 0L,
+            startPositionMs = startPositionMs,
             autoPlay = true,
             resolve = { libraryPlayback.mediaItemFor(rows[it], allowNetwork = !offlineMode) },
             onNoneAvailable = { if ((controller?.mediaItemCount ?: 0) == 0) nowPlaying = null },
         )
+    }
+
+    // Playback sync with the user's other devices (web player, other phones): see PlaybackSyncSession.
+    val latestRows by androidx.compose.runtime.rememberUpdatedState(libraryTracks)
+    val syncSession = remember(provider, controller) {
+        val syncProvider = provider as? app.resona.core.provider.PlaybackSyncProvider
+        if (syncProvider == null || provider.capabilities.playbackSync != app.resona.core.provider.Capability.Supported || controller == null) null
+        else app.resona.playback.PlaybackSyncSession(
+            provider = syncProvider,
+            snapshot = snapshot@{
+                val player = controller
+                val current = player.currentMediaItem?.mediaId ?: return@snapshot null
+                val remoteOf = latestRows.associate { it.recordingId to it.remoteId }
+                val ids = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+                val queue = ids.mapNotNull { remoteOf[it] }
+                val trackId = remoteOf[current] ?: return@snapshot null
+                app.resona.core.provider.SyncedPlayback(
+                    deviceId = syncProvider.playbackDevice.id,
+                    deviceName = syncProvider.playbackDevice.name,
+                    trackId = trackId,
+                    positionMs = player.currentPosition.coerceAtLeast(0),
+                    playing = player.isPlaying,
+                    queue = queue,
+                    queueIndex = queue.indexOf(trackId).coerceAtLeast(0),
+                )
+            },
+            pause = { controller.pause() },
+        )
+    }
+    val syncBar by (syncSession?.bar ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) }).collectAsState()
+    fun continueHere(state: app.resona.core.provider.SyncedPlayback) {
+        val session = syncSession ?: return
+        val byRemote = libraryTracks.associateBy { it.remoteId }
+        val rows = state.queue.mapNotNull { byRemote[it] }.ifEmpty { listOfNotNull(state.trackId?.let { byRemote[it] }) }
+        val index = rows.indexOfFirst { it.remoteId == state.trackId }.coerceAtLeast(0)
+        val row = rows.getOrNull(index) ?: run { session.dismiss(); return }
+        session.dismiss()
+        playLibrary(rows, index, session.resumePositionMs(state, row.durationMs))
+    }
+    var wasPlayingForSync by remember { mutableStateOf(false) }
+    LaunchedEffect(syncSession, isPlaying) {
+        val session = syncSession ?: return@LaunchedEffect
+        if (isPlaying) {
+            wasPlayingForSync = true
+            session.onPlaybackStarted()
+            while (true) {
+                kotlinx.coroutines.delay(10_000)
+                session.save()
+            }
+        } else if (wasPlayingForSync) {
+            wasPlayingForSync = false
+            session.save()
+        }
+    }
+    val playingForPoll by androidx.compose.runtime.rememberUpdatedState(isPlaying)
+    LaunchedEffect(syncSession) {
+        val session = syncSession ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(1_500)
+        while (true) {
+            runCatching { session.poll(playingForPoll) }
+            kotlinx.coroutines.delay(if (playingForPoll) 8_000 else 20_000)
+        }
     }
 
     fun persistControllerQueue() {
@@ -1552,6 +1615,10 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
                 favouriteCount = libraryTracks.count { it.recordingId in starredIds },
                 offlineCount = libraryTracks.count { it.recordingId in offlineIds },
                 onOpenAllSongs = { showAllSongs = true },
+                albumCount = remember(libraryTracks) { libraryTracks.mapNotNull { r -> r.albumTitle?.let { r.albumId ?: it } }.distinct().size },
+                artistCount = remember(libraryTracks) { libraryTracks.mapNotNull { it.artistName }.distinct().size },
+                onOpenAlbums = { openSavedList = "albums" },
+                onOpenArtists = { openSavedList = "artists" },
                 onOpenFavourites = { openSavedList = "liked" },
                 onOpenOffline = { openSavedList = "downloaded" },
                 onOpenPlaylist = { openPlaylist = it },
@@ -1592,10 +1659,12 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
     // Toggle for row play buttons: resume/pause if it's the current track, otherwise start it from
     // whatever list it belongs to. The lists themselves pass an id→(list,index) via rememberIdentity
     // + queuedIdentity, so we can just seek within the existing queue when the track is queued.
+    val liveRow = remember(currentMediaId, libraryTracks) { libraryTracks.firstOrNull { it.recordingId == currentMediaId } }
     val rowPlayback = RowPlayback(
         currentMediaId = currentMediaId,
         isPlaying = isPlaying,
         progress = progressFraction,
+        live = app.resona.ui.LiveIdentity(liveRow?.albumId, liveRow?.albumTitle, liveRow?.artistName),
         onToggle = { mediaId ->
             val player = controller ?: return@RowPlayback
             if (mediaId == currentMediaId) {
@@ -1665,6 +1734,13 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 Column {
+                    syncBar?.let { bar ->
+                        PlaybackSyncBar(
+                            bar,
+                            onAccept = { continueHere(bar.state) },
+                            onDismiss = { syncSession?.dismiss() },
+                        )
+                    }
                     // TV shows what's playing in the rail instead; height is the scarce axis there.
                     if (!isTv) nowPlaying?.let { np ->
                         MiniPlayer(
@@ -1766,7 +1842,16 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
                 }
 
                 TvLayer(active = openSavedList != null, covered = tvCovered(0)) {
-                openSavedList?.let { savedList ->
+                openSavedList?.takeIf { it == "albums" || it == "artists" }?.let { kind ->
+                    CollectionGridScreen(
+                        kind = kind,
+                        rows = libraryTracks,
+                        onOpenAlbum = { openAlbum = it },
+                        onOpenArtist = { openArtistAlbums = it },
+                        onClose = { openSavedList = null },
+                    )
+                }
+                openSavedList?.takeIf { it == "liked" || it == "downloaded" }?.let { savedList ->
                     val liked = savedList == "liked"
                     val ids = if (liked) starredIds else offlineIds
                     LibraryRowListScreen(
@@ -2181,6 +2266,27 @@ private fun VideoPlayerSurface(controller: MediaController, modifier: Modifier =
     )
 }
 
+/** Video / Music toggle shown over a video's artwork on Now Playing. */
+@Composable
+private fun VideoMusicSwitch(musicMode: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.padding(top = 4.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.55f)).padding(3.dp),
+    ) {
+        listOf(false to R.string.mode_video, true to R.string.mode_music).forEach { (music, label) ->
+            val selected = musicMode == music
+            Text(
+                stringResource(label),
+                Modifier.clip(RoundedCornerShape(50))
+                    .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Tab) { onChange(music) }
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NowPlayingScreen(
@@ -2214,6 +2320,16 @@ private fun NowPlayingScreen(
     var durationMs by remember { mutableStateOf(0L) }
     var buffering by remember { mutableStateOf(false) }
     var playbackFailed by remember { mutableStateOf(false) }
+    // "Music" mode for videos: the video track is switched off in the player, so the file plays as
+    // audio (less data and battery) and the screen shows the cover like any song.
+    var musicMode by remember(controller) {
+        mutableStateOf(androidx.media3.common.C.TRACK_TYPE_VIDEO in controller.trackSelectionParameters.disabledTrackTypes)
+    }
+    fun setMusicMode(on: Boolean) {
+        controller.trackSelectionParameters = controller.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, on).build()
+        musicMode = on
+    }
     LaunchedEffect(isPlaying) {
         while (true) {
             positionMs = controller.currentPosition.coerceAtLeast(0)
@@ -2479,7 +2595,7 @@ private fun NowPlayingScreen(
                             QueuePanel(controller, onQueueChanged)
                         }
                         tvPanel == NowPlayingPage.Lyrics -> LyricsPanel(lyrics, positionMs)
-                        else -> if (nowPlaying.mimeType?.startsWith("video/") == true) {
+                        else -> if (nowPlaying.mimeType?.startsWith("video/") == true && !musicMode) {
                             VideoPlayerSurface(controller, Modifier.size(tvArtSize).clip(RoundedCornerShape(12.dp)))
                         } else {
                             Artwork(
@@ -2547,11 +2663,14 @@ private fun NowPlayingScreen(
             ) { pageIndex ->
                 when (pages[pageIndex]) {
                     NowPlayingPage.Art -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        if (nowPlaying.mimeType?.startsWith("video/") == true) {
+                        val video = nowPlaying.mimeType?.startsWith("video/") == true
+                        if (video && !musicMode) {
                             VideoPlayerSurface(controller, Modifier.size(artworkSize))
                         } else {
                             Artwork(nowPlaying.title, Modifier.size(artworkSize), url = nowPlaying.artworkUrl)
                         }
+                        // One MP4 is both: watch it, or listen with the picture off (and lyrics a swipe away).
+                        if (video) VideoMusicSwitch(musicMode, { setMusicMode(it) }, Modifier.align(Alignment.TopCenter))
                     }
                     NowPlayingPage.Lyrics -> LyricsPanel(lyrics, positionMs)
                 }
@@ -3152,10 +3271,12 @@ private fun HomeScreen(
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     items(albums, key = { it.id.value }) { album ->
+                        val live = app.resona.ui.isLiveAlbum(album.id.value, album.title, album.artist.name)
                         Column(Modifier.width(148.dp).clickable { onOpenAlbum(album) }) {
-                            Artwork(album.title, Modifier.size(148.dp), url = album.artworkUrl)
+                            LiveArtwork(live) { Artwork(album.title, Modifier.size(148.dp), url = album.artworkUrl) }
                             Spacer(Modifier.height(8.dp))
-                            Text(album.title, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text(album.title, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                                color = if (live) MaterialTheme.colorScheme.primary else Color.Unspecified)
                         }
                     }
                 }
@@ -3259,6 +3380,7 @@ private fun TvHomeScreen(
                         subtitle = listOfNotNull(album.artist.name.takeIf { it.isNotBlank() }, album.year?.toString()).joinToString(" · "),
                         artworkUrl = album.artworkUrl,
                         onClick = { onOpenAlbum(album) },
+                        live = app.resona.ui.isLiveAlbum(album.id.value, album.title, album.artist.name),
                     )
                 }
             }
@@ -3354,6 +3476,19 @@ private fun TvTrackCard(
     }
 }
 
+/** Artwork with the live "Playing / Paused" badge laid over it when [live]. */
+@Composable
+private fun LiveArtwork(live: Boolean, circle: Boolean = false, compact: Boolean = false, content: @Composable () -> Unit) {
+    Box {
+        content()
+        if (live) app.resona.ui.LiveBadge(
+            Modifier.align(if (circle) Alignment.BottomCenter else if (compact) Alignment.BottomStart else Alignment.TopStart)
+                .padding(if (compact) 4.dp else 8.dp),
+            compact = compact,
+        )
+    }
+}
+
 @Composable
 private fun QuickAccessCard(track: Track, onPlay: () -> Unit, modifier: Modifier = Modifier) {
     Row(
@@ -3361,8 +3496,10 @@ private fun QuickAccessCard(track: Track, onPlay: () -> Unit, modifier: Modifier
             .background(MaterialTheme.colorScheme.surfaceVariant).clickable { onPlay() },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(track.title, Modifier.size(60.dp), url = track.artworkUrl)
-        Text(track.title, Modifier.padding(horizontal = 10.dp), maxLines = 2, style = MaterialTheme.typography.bodyMedium)
+        val live = app.resona.ui.isLiveTrack(track.recordingId.value)
+        LiveArtwork(live, compact = true) { Artwork(track.title, Modifier.size(60.dp), url = track.artworkUrl) }
+        Text(track.title, Modifier.padding(horizontal = 10.dp), maxLines = 2, style = MaterialTheme.typography.bodyMedium,
+            color = if (live) MaterialTheme.colorScheme.primary else Color.Unspecified)
     }
 }
 
@@ -3509,7 +3646,7 @@ private fun ArtistDetailScreen(
                         ) {
                             items(albums.size, key = { albums[it].id.value }) { i ->
                                 val album = albums[i]
-                                TvCard(album.title, album.year?.toString(), album.artworkUrl, onClick = { onOpenAlbum(album) })
+                                TvCard(album.title, album.year?.toString(), album.artworkUrl, onClick = { onOpenAlbum(album) }, live = app.resona.ui.isLiveAlbum(album.id.value, album.title, album.artist.name))
                             }
                         }
                     } else {
@@ -3837,7 +3974,7 @@ private fun SearchScreen(
                     if (albums.isNotEmpty()) item {
                         TvShelf(stringResource(R.string.search_albums)) {
                             items(albums, key = { it.id.value }) { album ->
-                                TvCard(album.title, album.artist.name, album.artworkUrl, onClick = { onOpenAlbum(album) })
+                                TvCard(album.title, album.artist.name, album.artworkUrl, onClick = { onOpenAlbum(album) }, live = app.resona.ui.isLiveAlbum(album.id.value, album.title, album.artist.name))
                             }
                         }
                     }
@@ -3919,8 +4056,10 @@ private fun SearchScreen(
                             Column(Modifier.width(132.dp).clip(RoundedCornerShape(12.dp))
                                 .clickable(enabled = onOpenArtist != null) { onOpenArtist?.invoke(track.artist) }
                                 .padding(6.dp)) {
-                                ArtistArtwork(track.artist.name, track.artist.artworkUrl, Modifier.size(120.dp).clip(androidx.compose.foundation.shape.CircleShape))
-                                Text(track.artist.name, Modifier.padding(top = 8.dp), minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                val live = app.resona.ui.isLiveArtist(track.artist.name)
+                                LiveArtwork(live, circle = true) { ArtistArtwork(track.artist.name, track.artist.artworkUrl, Modifier.size(120.dp).clip(androidx.compose.foundation.shape.CircleShape)) }
+                                Text(track.artist.name, Modifier.padding(top = 8.dp), minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    color = if (live) MaterialTheme.colorScheme.primary else Color.Unspecified)
                             }
                         }
                     }
@@ -3932,9 +4071,11 @@ private fun SearchScreen(
                     Text(stringResource(R.string.search_albums), style = MaterialTheme.typography.titleLarge)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
                         items(albums, key = { it.id.value }) { album ->
+                            val live = app.resona.ui.isLiveAlbum(album.id.value, album.title, album.artist.name)
                             Column(Modifier.width(144.dp).clip(RoundedCornerShape(12.dp)).clickable { onOpenAlbum(album) }.padding(6.dp)) {
-                                Artwork(album.title, Modifier.size(132.dp), url = album.artworkUrl)
-                                Text(album.title, Modifier.padding(top = 8.dp), minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                LiveArtwork(live) { Artwork(album.title, Modifier.size(132.dp), url = album.artworkUrl) }
+                                Text(album.title, Modifier.padding(top = 8.dp), minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    color = if (live) MaterialTheme.colorScheme.primary else Color.Unspecified)
                             }
                         }
                     }
@@ -4346,6 +4487,10 @@ private fun LibraryScreen(
     onOpenOffline: () -> Unit,
     onOpenPlaylist: (app.resona.core.provider.RemotePlaylist) -> Unit,
     onCreatePlaylist: ((String) -> Unit)? = null,
+    albumCount: Int = 0,
+    artistCount: Int = 0,
+    onOpenAlbums: (() -> Unit)? = null,
+    onOpenArtists: (() -> Unit)? = null,
 ) {
     var creating by rememberSaveable { mutableStateOf(false) }
     if (creating && onCreatePlaylist != null) {
@@ -4448,6 +4593,24 @@ private fun LibraryScreen(
                 title = stringResource(R.string.all_songs),
                 subtitle = androidx.compose.ui.res.pluralStringResource(R.plurals.song_count, songCount, songCount),
                 onClick = onOpenAllSongs,
+            )
+        }
+        if (onOpenAlbums != null && albumCount > 0) item {
+            SmartListRow(
+                icon = Icons.Default.Album,
+                tint = MaterialTheme.colorScheme.secondary,
+                title = stringResource(R.string.albums),
+                subtitle = androidx.compose.ui.res.pluralStringResource(R.plurals.album_count, albumCount, albumCount),
+                onClick = onOpenAlbums,
+            )
+        }
+        if (onOpenArtists != null && artistCount > 0) item {
+            SmartListRow(
+                icon = Icons.Default.Person,
+                tint = MaterialTheme.colorScheme.primary,
+                title = stringResource(R.string.search_artists),
+                subtitle = androidx.compose.ui.res.pluralStringResource(R.plurals.artist_count, artistCount, artistCount),
+                onClick = onOpenArtists,
             )
         }
         item {
@@ -4672,6 +4835,135 @@ private fun LibraryRowListScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** One album or artist in [CollectionGridScreen], built from the synced library rows. */
+private data class CollectionItem(
+    val key: String,
+    val title: String,
+    val subtitle: String?,
+    val artworkId: String?,
+    val year: Int?,
+    val addedAt: Long,
+    val songs: Int,
+    val album: app.resona.core.model.Album?,
+    val artist: app.resona.core.model.Artist,
+)
+
+private enum class CollectionSort(@androidx.annotation.StringRes val label: Int) {
+    Recent(R.string.sort_added_newest), TitleAz(R.string.sort_title_az), Artist(R.string.sort_artist),
+    Year(R.string.sort_year_newest), MostSongs(R.string.sort_most_songs);
+
+    companion object {
+        fun forKind(kind: String) = if (kind == "artists") listOf(TitleAz, Recent, MostSongs) else listOf(Recent, TitleAz, Artist, Year)
+    }
+}
+
+/**
+ * Albums or artists as a grid with a remembered sort (recently added, A–Z, artist, year, most
+ * songs) — the app's counterpart of the web player's Albums / Artists pages.
+ */
+@Composable
+private fun CollectionGridScreen(
+    kind: String,
+    rows: List<LibraryTrackRow>,
+    onOpenAlbum: (app.resona.core.model.Album) -> Unit,
+    onOpenArtist: (app.resona.core.model.Artist) -> Unit,
+    onClose: () -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val settings = remember { (context.applicationContext as ResonaApplication).dependencies.appSettings }
+    val options = CollectionSort.forKind(kind)
+    var sort by remember(kind) {
+        mutableStateOf(settings.songSort("grid-$kind")?.let { saved -> options.firstOrNull { it.name == saved } } ?: options.first())
+    }
+    val resolve = LocalArtworkResolver.current
+    val items = remember(rows, kind) {
+        if (kind == "artists") {
+            rows.filter { it.artistName != null }.groupBy { it.artistName!! }.map { (name, list) ->
+                val first = list.first()
+                CollectionItem(
+                    key = name, title = name, subtitle = null,
+                    artworkId = list.firstNotNullOfOrNull { it.coverArtId }, year = null,
+                    addedAt = list.maxOf { it.addedAtEpochMs ?: 0L }, songs = list.size, album = null,
+                    artist = app.resona.core.model.Artist(app.resona.core.model.ArtistId(first.artistId ?: name), name),
+                )
+            }
+        } else {
+            rows.filter { it.albumTitle != null }.groupBy { it.albumId ?: it.albumTitle!! }.map { (key, list) ->
+                val first = list.first()
+                val artist = app.resona.core.model.Artist(
+                    app.resona.core.model.ArtistId(first.artistId ?: first.artistName.orEmpty()), first.artistName ?: "Unknown artist",
+                )
+                CollectionItem(
+                    key = key, title = first.albumTitle!!,
+                    subtitle = listOfNotNull(first.artistName, first.albumYear?.toString()).joinToString(" · "),
+                    artworkId = list.firstNotNullOfOrNull { it.coverArtId }, year = first.albumYear,
+                    addedAt = list.maxOf { it.addedAtEpochMs ?: 0L }, songs = list.size,
+                    album = app.resona.core.model.Album(app.resona.core.model.AlbumId(key), first.albumTitle!!, artist, first.albumYear),
+                    artist = artist,
+                )
+            }
+        }
+    }
+    val sorted = remember(items, sort) {
+        val byTitle = compareBy<CollectionItem, String>(String.CASE_INSENSITIVE_ORDER) { it.title }
+        when (sort) {
+            CollectionSort.Recent -> items.sortedWith(compareByDescending<CollectionItem> { it.addedAt }.then(byTitle))
+            CollectionSort.TitleAz -> items.sortedWith(byTitle)
+            CollectionSort.Artist -> items.sortedWith(compareBy<CollectionItem, String>(String.CASE_INSENSITIVE_ORDER) { it.artist.name }.then(byTitle))
+            CollectionSort.Year -> items.sortedWith(compareByDescending<CollectionItem> { it.year ?: 0 }.then(byTitle))
+            CollectionSort.MostSongs -> items.sortedWith(compareByDescending<CollectionItem> { it.songs }.then(byTitle))
+        }
+    }
+    androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    DetailBackBar(onClose, title = stringResource(if (kind == "artists") R.string.search_artists else R.string.albums))
+                }
+                Box {
+                    var open by remember { mutableStateOf(false) }
+                    TextButton(onClick = { open = true }) {
+                        Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text(stringResource(sort.label), Modifier.padding(start = 8.dp))
+                    }
+                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                        options.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(stringResource(option.label)) },
+                                leadingIcon = {
+                                    if (option == sort) Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    else Spacer(Modifier.size(24.dp))
+                                },
+                                onClick = { open = false; sort = option; settings.setSongSort("grid-$kind", option.name) },
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(148.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+                contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+                items(sorted.size, key = { sorted[it].key }) { i ->
+                    val item = sorted[i]
+                    val circle = item.album == null
+                    TvCard(
+                        title = item.title,
+                        subtitle = item.subtitle ?: androidx.compose.ui.res.pluralStringResource(R.plurals.song_count, item.songs, item.songs),
+                        artworkUrl = resolve(item.artworkId),
+                        onClick = { item.album?.let(onOpenAlbum) ?: onOpenArtist(item.artist) },
+                        circle = circle,
+                        live = if (item.album != null) app.resona.ui.isLiveAlbum(item.key, item.title, item.artist.name) else app.resona.ui.isLiveArtist(item.title),
+                    )
                 }
             }
         }
@@ -5565,6 +5857,37 @@ data class NowPlaying(
     val mimeType: String? = null,
 )
 
+/** "Playing on <device> · Play here" / "Continue from <device> · Continue", above the mini player. */
+@Composable
+private fun PlaybackSyncBar(bar: app.resona.playback.SyncBar, onAccept: () -> Unit, onDismiss: () -> Unit) {
+    val device = bar.state.deviceName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.sync_other_device)
+    val elsewhere = bar is app.resona.playback.SyncBar.PlayingElsewhere
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.secondaryContainer).padding(start = 14.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        Text(
+            stringResource(if (elsewhere) R.string.sync_playing_on else R.string.sync_continue_from, device),
+            Modifier.weight(1f).padding(horizontal = 10.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        TextButton(onClick = onAccept) {
+            Text(stringResource(if (elsewhere) R.string.sync_play_here else R.string.sync_continue), fontWeight = FontWeight.Bold)
+        }
+        IconButton(onClick = onDismiss) {
+            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.sync_dismiss), modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
 @Composable
 private fun MiniPlayer(
     nowPlaying: NowPlaying,
@@ -5722,15 +6045,19 @@ private fun scrobbleIfSupported(
     scope: kotlinx.coroutines.CoroutineScope,
     recordingId: String,
     completed: Boolean,
+    playedMs: Long = 0,
 ) {
     val scrobbleProvider = provider as? ScrobbleProvider ?: return
-    val remoteId = libraryTracks.find { it.recordingId == recordingId }?.remoteId ?: return
+    val row = libraryTracks.find { it.recordingId == recordingId } ?: return
     scope.launch {
         runCatching {
+            // With the listened time, so the Resona Server's per-device history shows it.
             scrobbleProvider.reportPlayback(
-                trackId = app.resona.core.model.TrackId(remoteId),
-                playedAtEpochMs = System.currentTimeMillis(),
+                trackId = app.resona.core.model.TrackId(row.remoteId),
+                playedAtEpochMs = System.currentTimeMillis() - playedMs,
                 completed = completed,
+                playedMs = playedMs,
+                durationMs = row.durationMs,
             )
         }
     }
@@ -5752,6 +6079,8 @@ data class RowPlayback(
     val isPlaying: Boolean,
     val progress: Float,
     val onToggle: (mediaId: String) -> Unit,
+    /** Album / artist of the current track, for live badges on cards. */
+    val live: app.resona.ui.LiveIdentity = app.resona.ui.LiveIdentity(),
 )
 
 val LocalRowPlayback = androidx.compose.runtime.compositionLocalOf {
@@ -5840,7 +6169,7 @@ private fun ArtistArtworkCard(artist: app.resona.core.model.Artist, onClick: () 
         if (artist.artworkUrl != null || resolver == null || !resolver.enabled()) return@produceState
         value = resolver.cached(artist.name) ?: runCatching { resolver.resolve(artist.name) }.getOrNull()
     }
-    TvCard(artist.name, null, artist.artworkUrl ?: online, onClick = onClick, width = 128.dp, circle = true)
+    TvCard(artist.name, null, artist.artworkUrl ?: online, onClick = onClick, width = 128.dp, circle = true, live = app.resona.ui.isLiveArtist(artist.name))
 }
 
 /** Single-field prompt used for creating and renaming playlists. Confirm is disabled while blank. */

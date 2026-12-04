@@ -11,6 +11,24 @@ import org.json.JSONArray
 class AppSettings(context: Context) : SettingsBackup.Preferences, PlaybackTuning {
     private val prefs = context.applicationContext.getSharedPreferences("resona_settings", Context.MODE_PRIVATE)
 
+    /**
+     * This install's id for per-device history and "Playing on …": random, made on first use, never
+     * a hardware id, and deliberately not part of settings backups (a restore must not clone it).
+     */
+    val playbackDevice: app.resona.core.provider.PlaybackDevice
+        get() {
+            val id = prefs.getString(KEY_DEVICE_ID, null) ?: run {
+                val bytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+                val made = "android-" + android.util.Base64.encodeToString(bytes, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
+                prefs.edit().putString(KEY_DEVICE_ID, made).apply()
+                made
+            }
+            val maker = android.os.Build.MANUFACTURER.orEmpty().replaceFirstChar { it.uppercase() }
+            val model = android.os.Build.MODEL.orEmpty()
+            val name = if (model.startsWith(maker, ignoreCase = true) || maker.isBlank()) model else "$maker $model"
+            return app.resona.core.provider.PlaybackDevice(id, name.ifBlank { "Android" }.take(80))
+        }
+
     override var historyEnabled: Boolean
         get() = prefs.getBoolean(KEY_HISTORY, true)
         set(value) { prefs.edit().putBoolean(KEY_HISTORY, value).apply() }
@@ -145,6 +163,7 @@ class AppSettings(context: Context) : SettingsBackup.Preferences, PlaybackTuning
     fun clear() = prefs.edit().clear().apply()
 
     private companion object {
+        const val KEY_DEVICE_ID = "playback_device_id"
         const val KEY_HISTORY = "history_enabled"
         const val KEY_SONG_SORT_PREFIX = "song_sort_"
         const val KEY_ARTIST_IMAGES = "artist_images_online"

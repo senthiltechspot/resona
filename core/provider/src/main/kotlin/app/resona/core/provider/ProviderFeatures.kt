@@ -79,6 +79,51 @@ interface FavoritesProvider : MusicProvider {
 
 interface ScrobbleProvider : MusicProvider {
     suspend fun reportPlayback(trackId: TrackId, playedAtEpochMs: Long, completed: Boolean): ProviderResult<Unit>
+
+    /**
+     * The same report with how long the track was listened to. Providers that keep listening time
+     * (the Resona Server's per-device history) override this; others fall back to [reportPlayback].
+     */
+    suspend fun reportPlayback(
+        trackId: TrackId,
+        playedAtEpochMs: Long,
+        completed: Boolean,
+        playedMs: Long,
+        durationMs: Long,
+    ): ProviderResult<Unit> = reportPlayback(trackId, playedAtEpochMs, completed)
+}
+
+/**
+ * This install as the user sees it in "Playing on …" and per-device history: a random id made on
+ * first launch (never a hardware id) and the phone's model name.
+ */
+data class PlaybackDevice(val id: String, val name: String)
+
+/** Where a user's player is, shared between their devices. Track ids are the provider's own. */
+data class SyncedPlayback(
+    val deviceId: String,
+    val deviceName: String?,
+    val trackId: String?,
+    val positionMs: Long,
+    val playing: Boolean,
+    val queue: List<String>,
+    val queueIndex: Int,
+    /** Server time of the save (UTC epoch ms). */
+    val updatedAtMs: Long = 0,
+)
+
+sealed interface PlaybackSaveOutcome {
+    data class Saved(val updatedAtMs: Long) : PlaybackSaveOutcome
+    /** Another device started playing since [since]: this one should pause and offer "Play here". */
+    data class TakenOver(val deviceName: String?, val updatedAtMs: Long) : PlaybackSaveOutcome
+}
+
+/** Continue on another device: save where this player is, read where the others are. */
+interface PlaybackSyncProvider : MusicProvider {
+    val playbackDevice: PlaybackDevice
+    suspend fun syncedPlayback(): ProviderResult<SyncedPlayback?>
+    /** [since] is the updatedAtMs of this device's last save; [takeover] when playback starts here. */
+    suspend fun savePlayback(state: SyncedPlayback, since: Long, takeover: Boolean): ProviderResult<PlaybackSaveOutcome>
 }
 
 fun MusicProvider.supports(capability: ProviderCapabilities.() -> Capability): Boolean =

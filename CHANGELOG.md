@@ -5,6 +5,8 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 
 ## [Unreleased]
 
+## [0.2.11]
+
 ### Changed
 - **Android TV: a remote-first redesign.** Tabs (Home, Search, Library, Settings) now run across the
   top with the sound-bars mark and a Now Playing pill; Up from any page lands on the current tab and

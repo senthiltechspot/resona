@@ -19,10 +19,25 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.mindrot.jbcrypt.BCrypt
 import java.io.File
-import java.security.SecureRandom
 import java.util.UUID
 
 fun main(args: Array<String>) {
+    // Forgotten username or password: a one-time code for the running server, made here (only
+    // someone with access to this machine can), then exit.
+    if (args.contains("--recovery-code")) {
+        val config = ServerConfig.fromArgs(args.filterNot { it == "--recovery-code" || it == "--tray" || it == "--no-tray" }.toTypedArray())
+        val code = app.resona.server.auth.RecoveryCodes(config.dataDir).create()
+        println(
+            """
+            |Recovery code: $code   (works once, for 30 minutes)
+            |
+            |Open  http://localhost:${config.port}/#/recover/$code
+            |on this computer (or open Resona anywhere, choose "Forgot username or password?" and
+            |type the code). You'll see the account names and can set a new password.
+            """.trimMargin(),
+        )
+        return
+    }
     // Double-clicked on a desktop (the macOS/Windows/Linux installers): run with a menu bar /
     // system tray icon that shows the status and what's left to set up. Headless: plain server.
     val tray = app.resona.server.desktop.DesktopTray.createIfWanted(args)
@@ -76,6 +91,8 @@ data class ServerConfig(
               --admin-password <pass>    Bootstrap admin password (env RESONA_ADMIN_PASSWORD)
               --reset-admin-password     Reset that account's password on startup (needs --admin-password,
                                          env RESONA_RESET_ADMIN_PASSWORD=1)
+              --recovery-code            Forgot a username or password? Prints a one-time code and link
+                                         for the running server (same --data-dir), then exits
               --enable-link-import       Allow importing media from links with yt-dlp (off by default,
                                          env RESONA_ENABLE_LINK_IMPORT=1)
               --tray / --no-tray         Force or turn off the menu bar / system tray icon (on by
@@ -132,9 +149,11 @@ data class ServerConfig(
 class ServerApp(val config: ServerConfig) {
     /** What the desktop tray wants to hear about. All callbacks are optional. */
     interface Listener {
-        fun onBootstrapPassword(username: String, password: String) {}
         fun onListening() {}
     }
+
+    /** True until the first account is created (in the browser, or from RESONA_ADMIN_PASSWORD). */
+    val needsSetup: Boolean get() = store.users().isEmpty()
     var listener: Listener? = null
 
     /** Available once [start] has set the server up. */
@@ -177,14 +196,10 @@ class ServerApp(val config: ServerConfig) {
         kotlinx.coroutines.awaitCancellation()
     }
 
-    /** Sets a new random password for the first admin and signs it out everywhere (desktop tray). */
-    fun resetFirstAdminPassword(): Pair<String, String>? {
-        val admin = store.users().firstOrNull { it.role == ServerUser.ROLE_ADMIN } ?: return null
-        val password = randomPassword()
-        store.updateUserPassword(admin.id, BCrypt.hashpw(password, BCrypt.gensalt()))
-        store.deleteSessionsForUser(admin.id)
-        log.info("password reset for '${admin.username}' from the desktop app (existing sessions invalidated)")
-        return admin.username to password
+    /** A one-time recovery code for a forgotten username or password (desktop tray). */
+    fun recoveryCode(): String {
+        log.info("recovery code made from the desktop app")
+        return app.resona.server.auth.RecoveryCodes(config.dataDir).create()
     }
 
     private fun bootstrapAdmin() {
@@ -192,25 +207,26 @@ class ServerApp(val config: ServerConfig) {
         val willUsePassword = store.users().isEmpty() || config.resetAdminPassword
         config.adminPassword?.takeIf { willUsePassword }?.let { pw ->
             ServerConfig.adminPasswordProblem(pw)?.let { why ->
-                System.err.println("Refusing to start: the admin password (--admin-password / RESONA_ADMIN_PASSWORD) can't be used because $why. Choose a stronger one, or leave it unset to have a random password generated and printed once.")
+                System.err.println("Refusing to start: the admin password (--admin-password / RESONA_ADMIN_PASSWORD) can't be used because $why. Choose a stronger one, or leave it unset and create the admin account in your browser.")
                 kotlin.system.exitProcess(2)
             }
         }
         val existing = store.users()
         if (existing.isEmpty()) {
-            val username = config.adminUser ?: "resona-admin"
-            val password = config.adminPassword ?: randomPassword()
+            val password = config.adminPassword
+            if (password == null) {
+                // No made-up credentials: whoever sets the server up creates the account in the browser.
+                log.info("no accounts yet: open http://localhost:${config.port}/ to create the admin account")
+                return
+            }
+            val username = config.adminUser ?: "admin"
             val user = ServerUser(id = "user-" + UUID.randomUUID(), username = username, role = ServerUser.ROLE_ADMIN, createdAtMs = System.currentTimeMillis())
             store.createUser(user, BCrypt.hashpw(password, BCrypt.gensalt()))
             log.info("admin user '$username' created")
-            if (config.adminPassword == null) {
-                println("BOOTSTRAP: login as '$username' with generated password: $password")
-                listener?.onBootstrapPassword(username, password)
-            }
             return
         }
         if (!config.resetAdminPassword) {
-            log.info("existing users: ${existing.joinToString { it.username }} (use --reset-admin-password to change a password)")
+            log.info("existing users: ${existing.joinToString { it.username }} (forgot a password? run resona-server --recovery-code)")
             return
         }
         val password = config.adminPassword
@@ -231,11 +247,6 @@ class ServerApp(val config: ServerConfig) {
         log.info("password reset for '$username' (existing sessions invalidated)")
     }
 
-    private fun randomPassword(): String {
-        val alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!?-_+="
-        val secureRandom = SecureRandom()
-        return (1..16).joinToString("") { alphabet[secureRandom.nextInt(alphabet.length)].toString() }
-    }
 }
 
 // (ServerLog lives in :server:shared now — engines import it from there.)

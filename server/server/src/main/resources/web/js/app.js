@@ -13,7 +13,6 @@
   }
   hydrateIcons();
   $('brandMark').append(R.icon('logo'));
-  $('loginMark').append(R.icon('logo'));
 
   // --- routing ---------------------------------------------------------------------------------
   let currentHash = '';
@@ -134,21 +133,8 @@
     PlaybackSync.stop();
     app.classList.add('hidden');
     login.classList.remove('hidden');
-    $('loginError').textContent = message || '';
-    setTimeout(() => $('username').focus(), 0);
+    ResonaAuth.show(message, { title: 'Sign in', sub: 'Your self-hosted music & video server', onSignedIn: showApp });
   }
-  $('loginForm').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const btn = $('loginSubmit');
-    $('loginError').textContent = '';
-    btn.disabled = true; btn.textContent = 'Signing in…';
-    const res = await R.post('/api/auth/login', { username: $('username').value.trim(), password: $('password').value });
-    btn.disabled = false; btn.textContent = 'Sign in';
-    if (!res.ok) { $('loginError').textContent = R.errorOf(res, 'Sign in failed'); return; }
-    R.setSession(res.data.token, res.data.user);
-    $('password').value = '';
-    showApp();
-  });
   window.addEventListener('resona:unauthorized', () => {
     if (!R.token()) return;
     R.clearSession();
@@ -169,7 +155,7 @@
   PlaybackSync.wire();
 
   (async () => {
-    if (!R.token()) { showLogin(''); return; }
+    if (!R.token() || ResonaAuth.isRecoverLink()) { showLogin(''); return; }
     const res = await R.get('/api/auth/me');
     if (!res.ok) { R.clearSession(); showLogin(res.status === 0 ? 'Can’t reach the server.' : 'Your session ended. Sign in again.'); return; }
     R.setSession(R.token(), res.data);

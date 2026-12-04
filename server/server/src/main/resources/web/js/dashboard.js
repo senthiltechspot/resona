@@ -903,28 +903,15 @@
   function showLogin(message) {
     $('dash').classList.add('hidden');
     $('login').classList.remove('hidden');
-    $('loginError').textContent = message || '';
-    setTimeout(() => $('username').focus(), 0);
+    ResonaAuth.show(message, { title: 'Server dashboard', sub: 'Sign in to manage your server', onSignedIn: showDash });
   }
   $('brandMark').append(R.icon('logo'));
-  $('loginMark').append(R.icon('logo'));
-  $('loginForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const btn = $('loginSubmit');
-    btn.disabled = true; btn.textContent = 'Signing in…';
-    const res = await R.post('/api/auth/login', { username: $('username').value.trim(), password: $('password').value });
-    btn.disabled = false; btn.textContent = 'Sign in';
-    if (!res.ok) { $('loginError').textContent = R.errorOf(res, 'Sign in failed'); return; }
-    R.setSession(res.data.token, res.data.user);
-    $('password').value = '';
-    showDash();
-  });
   $('signOut').addEventListener('click', async () => { await R.signOut(); location.hash = ''; location.reload(); });
   window.addEventListener('hashchange', route);
   window.addEventListener('resona:unauthorized', () => { if (!R.token()) return; R.clearSession(); showLogin('Your session ended. Sign in again.'); });
 
   (async () => {
-    if (!R.token()) { showLogin(''); return; }
+    if (!R.token() || ResonaAuth.isRecoverLink()) { showLogin(''); return; }
     const res = await R.get('/api/auth/me');
     if (!res.ok) { R.clearSession(); showLogin(res.status === 0 ? 'Can’t reach the server.' : 'Your session ended. Sign in again.'); return; }
     R.setSession(R.token(), res.data);

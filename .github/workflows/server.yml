@@ -58,4 +58,7 @@ jobs:
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8169/health && break; sleep 2; done
           curl -fsS http://127.0.0.1:8169/health
           test "$(docker exec resona id -u)" != "0"
-          docker logs resona | grep -q "BOOTSTRAP: login as"
+          # No made-up credentials: a fresh server asks for the first account in the browser.
+          curl -fsS http://127.0.0.1:8169/api/auth/setup | grep -q '"needsSetup":true'
+          docker logs resona | grep -q "no accounts yet"
+          docker exec resona /app/bin/resona-server --recovery-code | grep -q "Recovery code:"

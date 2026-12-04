@@ -171,6 +171,7 @@ class ServerApi(
             HistoryRoutes(this@ServerApi).install(this)
             PlaybackSyncRoutes(this@ServerApi).install(this)
             TrackEditRoutes(this@ServerApi).install(this)
+            AccountSetupRoutes(this@ServerApi).install(this)
         }
     }
 

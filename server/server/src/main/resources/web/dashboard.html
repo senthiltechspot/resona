@@ -11,15 +11,7 @@
 </head>
 <body class="dash-body">
 <div id="login" class="login-wrap hidden">
-  <form id="loginForm" class="login-card">
-    <div class="brand"><span class="brand-mark" id="loginMark"></span>Resona</div>
-    <h1>Server dashboard</h1>
-    <p class="sub">Sign in to manage your server</p>
-    <label class="field">Username<input id="username" autocomplete="username" required /></label>
-    <label class="field">Password<input id="password" type="password" autocomplete="current-password" required /></label>
-    <button class="btn primary" type="submit" id="loginSubmit">Sign in</button>
-    <p id="loginError" class="error" role="alert"></p>
-  </form>
+  <form id="loginForm" class="login-card"></form>
 </div>
 
 <div id="dash" class="dash hidden">
@@ -36,6 +28,7 @@
 </div>
 
 <script src="/web/js/api.js"></script>
+<script src="/web/js/auth.js"></script>
 <script src="/web/js/dashboard.js"></script>
 </body>
 </html>

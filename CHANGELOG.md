@@ -18,6 +18,25 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
   library. Now Playing's ⋮ menu gains **Edit details** (title, artist, album, year), the same edits
   as the dashboard: kept on the server, applied everywhere, and never written into the file.
 
+### Changed
+- **Resona Server: create your own admin account.** A new server no longer makes up an admin
+  password: the first visit to the player or dashboard asks you to create the admin account
+  (only from the server's own computer or local network), and after that the page offers sign-in
+  only. The desktop app opens that page on first start; `install.sh` asks for a password or leaves
+  it to the browser. `RESONA_ADMIN_PASSWORD` still creates the account for scripted installs.
+- **Desktop app on Windows: no console window.** Resona Server lives in the system tray; a
+  separate `resona-server-cli` is installed for the command line. Start at login now works on
+  Windows too.
+- **Desktop app on Linux:** desktops without a system tray get a small Resona Server window
+  instead; servers without a display run without either, as before.
+
+### Added
+- **Forgot a username or password?** The sign-in page explains how to get a one-time recovery
+  code on the server's computer: the desktop menu's **Forgot a username or password…**,
+  `sudo resona-reset-password` (install.sh), `docker exec resona /app/bin/resona-server
+  --recovery-code`, or `resona-server --recovery-code`. The code shows the account names and sets a
+  new password; it works once, for 30 minutes.
+
 ### Fixed
 - **Web player: the address follows what plays.** Going back to an earlier video page no longer
   starts that old video and its list, and switching to a song (or continuing one from another

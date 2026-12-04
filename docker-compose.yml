@@ -14,7 +14,8 @@ services:
       - "127.0.0.1:8169:8169"
     environment:
       RESONA_ADMIN_USER: ${RESONA_ADMIN_USER:-admin}
-      # Leave empty to have a random password generated and printed once in `docker logs resona`.
+      # Leave empty to create the admin account in your browser on first visit (recommended).
+      # Forgot it later? docker exec resona /app/bin/resona-server --recovery-code
       RESONA_ADMIN_PASSWORD: ${RESONA_ADMIN_PASSWORD:-}
       RESONA_SCAN_ROOTS: /media
       RESONA_ENABLE_LINK_IMPORT: ${RESONA_ENABLE_LINK_IMPORT:-0}

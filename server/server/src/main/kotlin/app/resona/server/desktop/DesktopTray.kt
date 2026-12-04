@@ -39,19 +39,21 @@ import java.net.URI
 import java.net.URL
 import java.util.Properties
 import javax.swing.JOptionPane
-import javax.swing.JTextField
 import javax.swing.UIManager
 import kotlin.concurrent.thread
 
 /**
  * The desktop face of Resona Server: an icon in the macOS menu bar (system tray on Windows and
  * Linux) that says whether the server is running, where to open it, and what's left to set up —
- * the first sign-in, a music folder, the optional tools — plus start at login and quit.
+ * creating the first account, a music folder, the optional tools — plus start at login and quit.
+ *
+ * Desktops without a tray (e.g. GNOME without the AppIndicator extension) get a small status window
+ * with the same essentials instead. Servers without a display get neither: see [createIfWanted].
  *
  * Settings made here (music folders, "allow other devices") live in `<data>/desktop.properties`.
  * They never override a flag or RESONA_* variable that was set explicitly.
  */
-class DesktopTray private constructor() {
+class DesktopTray private constructor(private val useTray: Boolean) {
 
     private sealed interface Status {
         data object Starting : Status
@@ -61,10 +63,11 @@ class DesktopTray private constructor() {
 
     @Volatile private var status: Status = Status.Starting
     @Volatile private var app: ServerApp? = null
-    @Volatile private var firstSignIn: Pair<String, String>? = null
+    @Volatile private var setupOpened = false
     private lateinit var config: ServerConfig
     private lateinit var prefs: Prefs
     private lateinit var trayIcon: TrayIcon
+    private var window: StatusWindow? = null
     private var lanFromPrefs = false
     @Volatile private var trayReady = false
 
@@ -88,19 +91,17 @@ class DesktopTray private constructor() {
         }
 
         // No usable tray after all (e.g. a CI machine without a menu bar): run as a plain server.
-        runCatching { EventQueue.invokeAndWait { installTray() }; trayReady = true }
+        runCatching { EventQueue.invokeAndWait { if (useTray) installTray() else installWindow() }; trayReady = true }
             .onFailure { System.err.println("No menu bar / tray icon (${it.message}); running without it") }
         val server = ServerApp(config)
         server.listener = object : ServerApp.Listener {
-            override fun onBootstrapPassword(username: String, password: String) {
-                firstSignIn = username to password
-            }
             override fun onListening() {
                 status = Status.Running
                 refresh()
-                firstSignIn?.takeIf { trayReady }?.let { (user, pw) ->
+                // First run: the player opens on "Create your account". No made-up password to hand over.
+                if (server.needsSetup && trayReady && !setupOpened) {
+                    setupOpened = true
                     browse(localUrl("/"))
-                    showCredentials("Welcome to Resona Server", "Sign in to the web player and dashboard with:", user, pw)
                 }
             }
         }
@@ -145,7 +146,7 @@ class DesktopTray private constructor() {
     private val loginItem = CheckboxMenuItem("Start at login")
     private val dataItem = MenuItem("Open data folder")
     private val logItem = MenuItem("Open log")
-    private val resetItem = MenuItem("Reset admin password…")
+    private val resetItem = MenuItem("Forgot a username or password…")
     private val quitItem = MenuItem("Quit Resona Server")
 
     private fun installTray() {
@@ -204,13 +205,16 @@ class DesktopTray private constructor() {
             Status.Running -> "● Resona Server is running"
             is Status.Failed -> "Not running: ${st.message}"
         }
+        val running = st == Status.Running
+        val needsSetup = running && app?.needsSetup == true
+        window?.update(statusItem.label, running, needsSetup)
+        if (!useTray) return
         trayIcon.image = icon(st)
         trayIcon.toolTip = "Resona Server — " + when (st) {
             Status.Starting -> "starting"
             Status.Running -> "running on port ${config.port}"
             is Status.Failed -> "not running"
         }
-        val running = st == Status.Running
         openItem.isEnabled = running
         dashboardItem.isEnabled = running
         rescanItem.isEnabled = running
@@ -249,10 +253,8 @@ class DesktopTray private constructor() {
         val tasks = mutableListOf<MenuItem>()
         if (st is Status.Failed) tasks += MenuItem("Fix: ${st.message} — open log").apply { addActionListener { reveal(logFile(config.dataDir)) } }
         if (st == Status.Starting) tasks += MenuItem("Wait for the server to start").apply { isEnabled = false }
-        firstSignIn?.let { (user, pw) ->
-            tasks += MenuItem("Sign in for the first time as “$user” (copy password)").apply {
-                addActionListener { copy(pw); showCredentials("First sign-in", "Sign in to Resona with:", user, pw) }
-            }
+        if (needsSetup) {
+            tasks += MenuItem("Create your admin account…").apply { addActionListener { browse(localUrl("/")) } }
         }
         if (config.scanRoots.isEmpty() && prefs.folders.isEmpty()) {
             tasks += MenuItem("Add your music folder…").apply { addActionListener { addFolder() } }
@@ -328,26 +330,38 @@ class DesktopTray private constructor() {
         refresh()
     }
 
+    /**
+     * Forgotten username or password: a one-time code, opened in the browser, where the accounts are
+     * listed and a new password can be set. Only possible from this computer's menu.
+     */
     private fun resetPassword() {
-        val ok = JOptionPane.showConfirmDialog(
-            null,
-            "This gives the first admin account a new random password and signs it out everywhere.\n\nContinue?",
-            "Reset admin password", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE,
+        val server = app ?: return
+        if (server.needsSetup) { browse(localUrl("/")); return }
+        val code = server.recoveryCode()
+        browse(localUrl("/#/recover/$code"))
+        notify("Resona Server", "Choose the account and a new password in the browser. The link works once, for 30 minutes.", TrayIcon.MessageType.NONE)
+    }
+
+    /** No tray on this desktop: a small window with the essentials. Closing it quits the server. */
+    private fun installWindow() {
+        runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
+        window = StatusWindow(
+            title = "Resona Server",
+            icon = icon(Status.Running),
+            onOpen = { browse(localUrl("/")) },
+            onDashboard = { browse(localUrl("/dashboard")) },
+            onFolder = { addFolder() },
+            onForgot = { resetPassword() },
+            onQuit = { quit() },
         )
-        if (ok != JOptionPane.OK_OPTION) return
-        val (user, pw) = app?.resetFirstAdminPassword() ?: run { error("No admin account found."); return }
-        firstSignIn = user to pw
-        copy(pw)
-        refresh()
-        showCredentials("New admin password", "Sign in with (the password is copied):", user, pw)
     }
 
     private fun notify(title: String, text: String, @Suppress("UNUSED_PARAMETER") type: TrayIcon.MessageType) {
-        if (trayReady) runCatching { trayIcon.displayMessage(title, text, TrayIcon.MessageType.NONE) }
+        if (trayReady && useTray) runCatching { trayIcon.displayMessage(title, text, TrayIcon.MessageType.NONE) }
     }
 
     private fun quit() {
-        if (trayReady) runCatching { SystemTray.getSystemTray().remove(trayIcon) }
+        if (trayReady && useTray) runCatching { SystemTray.getSystemTray().remove(trayIcon) }
         kotlin.system.exitProcess(0)
     }
 
@@ -393,16 +407,6 @@ class DesktopTray private constructor() {
         runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }
     }
 
-    private fun showCredentials(title: String, intro: String, user: String, password: String) = thread(isDaemon = true) {
-        val pwField = JTextField(password).apply { isEditable = false; columns = 20 }
-        val userField = JTextField(user).apply { isEditable = false; columns = 20 }
-        JOptionPane.showMessageDialog(
-            null,
-            arrayOf<Any>(intro, "Username", userField, "Password", pwField, "Change it from the dashboard after signing in."),
-            title, JOptionPane.INFORMATION_MESSAGE,
-        )
-    }
-
     private fun error(message: String) = thread(isDaemon = true) {
         JOptionPane.showMessageDialog(null, message, "Resona Server", JOptionPane.WARNING_MESSAGE)
     }
@@ -413,16 +417,29 @@ class DesktopTray private constructor() {
         internal val isWindows = os.contains("windows")
 
         /**
-         * A tray when started from a desktop installer (jpackage sets `jpackage.app-path`) or with
-         * `--tray`, there is a display, and the OS has a tray. `--no-tray` turns it off.
+         * The desktop face when started from a desktop installer (jpackage sets `jpackage.app-path`)
+         * or with `--tray`, and there is a display: a tray icon where the OS has one, otherwise a
+         * small status window. No display (a server over SSH, a container, a systemd service): null,
+         * and Resona runs as a plain server. `--no-tray` turns it off.
          */
         fun createIfWanted(args: Array<String>): DesktopTray? {
             if (args.contains("--no-tray") || args.contains("--help") || args.contains("-h")) return null
+            if (System.getProperty("resona.cli") == "true") return null // the Windows command-line launcher
             val wanted = args.contains("--tray") || System.getProperty("jpackage.app-path") != null
             if (!wanted) return null
-            if (isMac) System.setProperty("apple.awt.UIElement", "true") // menu bar only, no Dock icon
-            if (GraphicsEnvironment.isHeadless()) return null
-            return runCatching { if (SystemTray.isSupported()) DesktopTray() else null }.getOrNull()
+            if (!hasDisplay()) return null
+            val tray = runCatching { SystemTray.isSupported() }.getOrDefault(false)
+            if (isMac && tray) System.setProperty("apple.awt.UIElement", "true") // menu bar only, no Dock icon
+            return DesktopTray(useTray = tray)
+        }
+
+        /** A desktop session: not headless, and on Linux a running X11 or Wayland display. */
+        private fun hasDisplay(): Boolean {
+            if (!isMac && !isWindows) {
+                val env = System.getenv()
+                if (env["DISPLAY"].isNullOrBlank() && env["WAYLAND_DISPLAY"].isNullOrBlank()) return false
+            }
+            return runCatching { !GraphicsEnvironment.isHeadless() }.getOrDefault(false)
         }
 
         /** True when something answering like Resona already serves [port] on this machine. */
@@ -488,19 +505,8 @@ class DesktopTray private constructor() {
                 file.parentFile.mkdirs()
                 if (file.length() > 5L * 1024 * 1024) file.renameTo(File(file.parentFile, "server.log.1"))
                 val out = FileOutputStream(file, true)
-                // Never write the generated first password to the file.
                 val filtered = object : OutputStream() {
-                    private val line = java.io.ByteArrayOutputStream()
-                    override fun write(b: Int) {
-                        line.write(b)
-                        if (b == '\n'.code) flushLine()
-                    }
-                    private fun flushLine() {
-                        val text = line.toString(Charsets.UTF_8)
-                        line.reset()
-                        val safe = if (text.startsWith("BOOTSTRAP:")) text.substringBefore(" with generated password") + " (password shown in the Resona menu)\n" else text
-                        synchronized(out) { out.write(safe.toByteArray()); out.flush() }
-                    }
+                    override fun write(b: Int) = synchronized(out) { out.write(b); if (b == '\n'.code) out.flush() }
                 }
                 System.setOut(PrintStream(Tee(System.out, filtered), true))
                 System.setErr(PrintStream(Tee(System.err, filtered), true))
@@ -532,19 +538,36 @@ class DesktopTray private constructor() {
     }
 }
 
-/** Start at login: a LaunchAgent on macOS, an autostart entry on Linux desktops. */
+/**
+ * Start at login: a LaunchAgent on macOS, an autostart entry on Linux desktops, the per-user `Run`
+ * key on Windows (no admin rights needed).
+ */
 internal object LoginItem {
     private val appPath: String? get() = System.getProperty("jpackage.app-path")
     private val home = File(System.getProperty("user.home"))
+    private const val RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
     private val file: File? get() = when {
         DesktopTray.isMac -> File(home, "Library/LaunchAgents/app.resona.server.plist")
         !DesktopTray.isWindows -> File(home, ".config/autostart/resona-server.desktop")
         else -> null
     }
-    val supported: Boolean get() = appPath != null && file != null
-    val enabled: Boolean get() = file?.exists() == true
+    val supported: Boolean get() = appPath != null && (file != null || DesktopTray.isWindows)
+    val enabled: Boolean get() = if (DesktopTray.isWindows) reg("query", RUN_KEY, "/v", "Resona Server") == 0 else file?.exists() == true
+
+    private fun reg(vararg args: String): Int = runCatching {
+        val p = ProcessBuilder(listOf("reg") + args).redirectErrorStream(true).start()
+        p.inputStream.readAllBytes()
+        p.waitFor()
+    }.getOrDefault(1)
 
     fun set(on: Boolean) {
+        if (DesktopTray.isWindows) {
+            val exe = appPath ?: return
+            val code = if (on) reg("add", RUN_KEY, "/v", "Resona Server", "/t", "REG_SZ", "/d", "\"$exe\"", "/f")
+            else reg("delete", RUN_KEY, "/v", "Resona Server", "/f")
+            check(code == 0) { "the Windows registry refused the change" }
+            return
+        }
         val f = file ?: return
         val exe = appPath ?: return
         if (!on) { f.delete(); return }

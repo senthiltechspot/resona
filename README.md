@@ -25,13 +25,13 @@ telemetry. See [ADR-003](docs/architecture/ADR-003-self-hosted-server.md) and
 ## Quick start: Docker (recommended)
 
 ```bash
-cp .env.example .env          # optionally set RESONA_ADMIN_PASSWORD and RESONA_MEDIA_DIR
+cp .env.example .env          # optionally set RESONA_MEDIA_DIR
 mkdir -p media                # your existing music/video folder, or point RESONA_MEDIA_DIR at it
 docker compose up -d --build
-docker logs resona | grep BOOTSTRAP   # the generated admin password, if you didn't set one
 ```
 
-Open <http://localhost:8169> for the player and <http://localhost:8169/dashboard> for admin.
+Open <http://localhost:8169> and create your admin account (the first visit asks for it; after
+that the page only offers sign-in). <http://localhost:8169/dashboard> is the admin dashboard.
 The media folder is mounted **read-only** at `/media`; uploads and the database live in
 `./resona-data` (back that up). The container runs as a non-root user.
 
@@ -47,12 +47,19 @@ leaves them out (smaller, no link import or ffmpeg thumbnails).
 
 The installers on the [releases page](https://github.com/senthiltechspot/resona/releases) run
 Resona Server as a desktop app with an icon in the **menu bar** (macOS) or **system tray**
-(Windows/Linux). Its menu shows whether the server is running and a **To do** list: your first
-sign-in (the generated admin password), adding a music folder, installing ffmpeg / yt-dlp, and
-**Allow other devices on my network** so phones can connect. It also has music folders, rescan,
-start at login, open data folder / log, reset admin password and quit. Data lives in
-`~/.resona/server`; the log in `~/.resona/server/logs/server.log`. Run the binary with
-`--no-tray` for a plain console server.
+(Windows/Linux). On first start it opens your browser to create the admin account. Its menu
+shows whether the server is running and a **To do** list: creating that account, adding a music
+folder, installing ffmpeg / yt-dlp, and **Allow other devices on my network** so phones can
+connect. It also has music folders, rescan, start at login, open data folder / log,
+**Forgot a username or password…** and quit. Data lives in `~/.resona/server`; the log in
+`~/.resona/server/logs/server.log`.
+
+- **Windows** opens no console window; the icon sits in the system tray (it may be under the ^
+  arrow). For the command line, use `resona-server-cli.exe` in the install folder.
+- **Linux desktops** without a tray (e.g. GNOME without the AppIndicator extension) get a small
+  Resona Server window instead. On a server without a display (SSH, systemd, Docker) there is no
+  tray or window at all: it simply runs as a server.
+- Run with `--no-tray` for a plain console server anywhere.
 
 ## Quick start: Linux installer (Jellyfin-style)
 
@@ -77,8 +84,8 @@ chmod +x install.sh
 ./install.sh --dist-dir /path/to/resona-server
 ```
 
-The first run prompts for an admin password (or use `RESONA_ADMIN_PASSWORD`); when neither is
-available a random one is generated and printed once. The server binds `127.0.0.1:8169` by
+The first run asks for an admin password; leave it empty (or run without a terminal) to create
+the admin account in your browser instead. The server binds `127.0.0.1:8169` by
 default. For LAN access set `RESONA_HOST=0.0.0.0` in `/etc/resona/resona.env` and put a TLS
 reverse proxy in front — do not expose plain HTTP.
 
@@ -109,8 +116,8 @@ archives: `./gradlew :server:server:distZip` (or `distTar`).
 | `--data-dir` | `RESONA_DATA_DIR` | `~/.resona/server` |
 | `--scan-root` (repeatable) | `RESONA_SCAN_ROOTS` (path-separated) | none |
 | `--webdav-url/user/pass` | `RESONA_WEBDAV_URL/USER/PASS` | none |
-| `--admin-user` | `RESONA_ADMIN_USER` | `resona-admin` |
-| `--admin-password` | `RESONA_ADMIN_PASSWORD` | generated |
+| `--admin-user` | `RESONA_ADMIN_USER` | `admin` |
+| `--admin-password` | `RESONA_ADMIN_PASSWORD` | none: create the account in the browser |
 | `--reset-admin-password` | `RESONA_RESET_ADMIN_PASSWORD=1` | off |
 | `--enable-link-import` | `RESONA_ENABLE_LINK_IMPORT=1` | off |
 
@@ -121,19 +128,33 @@ commonly guessed passwords are refused (the server exits with an explanation).
 
 ### First run
 
-If no users exist, the server creates an admin. With `--admin-user/--admin-password` (or the env
-vars) that is the account you chose; otherwise a password is printed once:
+No account is made up for you. Open Resona in a browser and the first visit asks you to **create
+the admin account** (username and password). For safety this works only from the server's own
+computer or local network (an SSH tunnel counts); set `RESONA_ALLOW_REMOTE_SETUP=1` for one start
+if you really must create it from elsewhere. Once an account exists the page only offers sign-in.
 
-```
-BOOTSTRAP: login as 'resona-admin' with generated password: <password>
-```
+For scripted installs, `--admin-user/--admin-password` (or the env vars) create the first admin
+at startup instead.
 
-Sign in at `/dashboard`, create accounts for everyone else, then hand out the server URL.
+Then create accounts for everyone else in the dashboard (**Users**), and hand out the server URL.
 
-### Forgot the admin password
+### Forgot a username or password
 
-Passwords are stored as BCrypt hashes, so they cannot be read back. Reset one instead (the
-account keeps its library, users and uploads):
+Passwords are stored as BCrypt hashes, so they cannot be read back. Make a **one-time recovery
+code** on the server's computer; the code shows every account name and lets you set a new
+password (other sessions of that account are signed out). It works once, for 30 minutes.
+
+| How Resona runs | Make a code |
+| --- | --- |
+| Desktop app (macOS, Windows, Linux) | Resona menu → **Forgot a username or password…** (opens the browser) |
+| `install.sh` (systemd) | `sudo resona-reset-password` |
+| Docker | `docker exec resona /app/bin/resona-server --recovery-code` |
+| Anything else | `resona-server --recovery-code --data-dir <data dir>` (Windows: `resona-server-cli`) |
+
+Open the printed link, or choose **Forgot username or password?** on the sign-in page and type the
+code. Another admin can also set a new password from Dashboard → Users.
+
+The older startup reset still works:
 
 ```bash
 resona-server --data-dir <same data dir> --admin-user <name> --admin-password <new> --reset-admin-password

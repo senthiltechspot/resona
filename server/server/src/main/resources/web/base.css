@@ -259,6 +259,19 @@ dialog.modal::backdrop { background: rgb(0 0 0 / .6); }
 .login-card p.sub { text-align: center; color: var(--muted); margin-top: -8px; }
 .login-card .btn { padding: 14px; font-size: 16px; }
 .error { color: var(--danger); font-size: 13px; min-height: 18px; }
+.login-card .login-link {
+  background: none; border: 0; color: var(--muted); font: inherit; font-size: 13px; padding: 4px;
+  cursor: pointer; align-self: center; text-decoration: underline; text-underline-offset: 3px;
+}
+.login-card .login-link:hover { color: var(--text); }
+.login-card .login-note { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.login-card .login-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 13px; color: var(--muted); }
+.login-card .login-steps li strong { display: block; color: var(--text); font-size: 13px; }
+.login-card .login-steps code {
+  display: inline-block; margin-top: 4px; padding: 4px 8px; border-radius: 6px; background: var(--shell);
+  color: var(--text); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all;
+}
+.login-card select { color: var(--text); font-weight: 400; font-size: 14px; }
 
 /* Brand mark */
 .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 800; letter-spacing: -0.5px; }

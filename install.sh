@@ -63,8 +63,9 @@ Usage: $PROGRAM [options]
   --purge-data          With --uninstall, also delete data and config directories.
   -h, --help            Show this help.
 
-First-run admin password: set RESONA_ADMIN_PASSWORD, or enter it at the prompt.
-If neither is available a random password is generated and printed once.
+First account: leave the password empty (or run without a terminal) and create the admin
+account in your browser on first visit. Or set RESONA_ADMIN_PASSWORD / enter it at the prompt.
+Forgot a username or password later? Run: sudo resona-reset-password
 EOF
 }
 
@@ -140,15 +141,6 @@ guard_dir() {
   esac
 }
 
-random_password() {
-  if command -v openssl >/dev/null 2>&1; then
-    openssl rand -base64 24 | tr -d '\n'
-  elif command -v python3 >/dev/null 2>&1; then
-    python3 -c 'import secrets; print(secrets.token_urlsafe(24))'
-  else
-    LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 24
-  fi
-}
 
 detect_systemd() {
   if [ "$(uname -s)" != "Linux" ] || ! command -v systemctl >/dev/null 2>&1; then
@@ -258,6 +250,7 @@ uninstall() {
     if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then as_root systemctl stop "$SERVICE"; fi
     if systemctl is-enabled --quiet "$SERVICE" 2>/dev/null; then as_root systemctl disable "$SERVICE"; fi
     as_root rm -f "$UNIT_PATH"
+    as_root rm -f /usr/local/bin/resona-reset-password
     as_root systemctl daemon-reload
   fi
   as_root rm -rf "$INSTALL_DIR"
@@ -342,21 +335,17 @@ admin_pass=''
 if [ ! -f "$ENV_FILE" ]; then
   if [ -n "${RESONA_ADMIN_PASSWORD:-}" ]; then
     admin_pass=$RESONA_ADMIN_PASSWORD
-  elif [ "$DRY_RUN" -eq 1 ]; then
-    admin_pass='<generated-at-install>'
-  elif [ -t 0 ]; then
+  elif [ "$DRY_RUN" -eq 0 ] && [ -t 0 ]; then
     while :; do
-      printf 'First-run admin password for %s (8+ characters, empty = generate one): ' "$ADMIN_USER"
+      printf 'Admin password for %s (8+ characters; empty = create the account in your browser): ' "$ADMIN_USER"
       read -rs admin_pass
       printf '\n'
-      [ -n "$admin_pass" ] || { admin_pass=$(random_password); generated=1; break; }
+      [ -n "$admin_pass" ] || break
       [ "${#admin_pass}" -ge 8 ] && [ "$admin_pass" != "change-me" ] && break
       warn "use at least 8 characters (the server refuses weak admin passwords)"
     done
-  else
-    admin_pass=$(random_password)
-    generated=1
   fi
+  [ -n "$admin_pass" ] || create_in_browser=1
 fi
 
 log "Writing $ENV_FILE"
@@ -372,9 +361,26 @@ if [ -n "$admin_pass" ]; then
   ensure_env_key RESONA_ADMIN_PASSWORD "$admin_pass" "$ENV_FILE"
 fi
 
-if [ "${generated:-0}" -eq 1 ]; then
-  log "Generated admin password for '$ADMIN_USER': $admin_pass"
-  log "Save it now; it is only stored in $ENV_FILE (mode 0600)."
+# Forgotten username or password: a one-time recovery link, made as the service user.
+install_reset_helper() {
+  tmp=$(mktemp)
+  cat > "$tmp" <<HELPER
+#!/bin/sh
+# Resona Server: one-time link to reset a forgotten username or password.
+set -e
+[ "\$(id -u)" -eq 0 ] || exec sudo "\$0" "\$@"
+set -a; . "$ENV_FILE"; set +a
+cmd="$INSTALL_DIR/bin/resona-server --recovery-code --data-dir \$RESONA_DATA_DIR --port \$RESONA_PORT"
+if command -v runuser >/dev/null 2>&1; then exec runuser -u "$SERVICE_USER" -- \$cmd
+else exec su -s /bin/sh "$SERVICE_USER" -c "\$cmd"; fi
+HELPER
+  as_root install -m 0755 "$tmp" /usr/local/bin/resona-reset-password
+  rm -f "$tmp"
+}
+if [ "$DRY_RUN" -eq 1 ]; then
+  log "[dry-run] install /usr/local/bin/resona-reset-password"
+else
+  install_reset_helper
 fi
 
 if [ "$SYSTEMD" -eq 1 ] && [ "$NO_SERVICE" -eq 0 ]; then
@@ -409,6 +415,11 @@ log "Install complete."
 printf '  Player:   http://%s:%s/\n' "$HOST" "$PORT"
 printf '  Dashboard: http://%s:%s/dashboard\n' "$HOST" "$PORT"
 printf '  Config:   %s\n  Data:     %s\n  Media:    %s\n' "$ENV_FILE" "$DATA_DIR" "$MEDIA_DIR"
+if [ "${create_in_browser:-0}" -eq 1 ]; then
+  log "Next: open http://localhost:$PORT/ on this machine (or over the local network / an SSH tunnel)"
+  log "      and create your admin account. Nobody can sign in until you do."
+fi
+printf '  Forgot a username or password?  sudo resona-reset-password\n'
 if [ "$HOST" = "0.0.0.0" ]; then
   warn "Server listens on all interfaces over plain HTTP. Put a TLS reverse proxy in front of it."
 fi

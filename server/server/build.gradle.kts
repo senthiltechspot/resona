@@ -81,7 +81,13 @@ tasks.register<Exec>("jpackageInstaller") {
         "--mac-package-name", "Resona Server", "--mac-package-identifier", "app.resona.server",
         "--java-options", "-Dapple.awt.UIElement=true",
     )
-    if (isWindows) args += listOf("--win-console", "--win-menu", "--win-dir-chooser", "--win-shortcut")
+    // Windows: the app itself opens no console window (it lives in the system tray); a second
+    // launcher, resona-server-cli.exe in the install folder, is for the command line
+    // (e.g. `resona-server-cli --recovery-code`) and never shows the tray.
+    if (isWindows) args += listOf(
+        "--win-menu", "--win-dir-chooser", "--win-shortcut",
+        "--add-launcher", "resona-server-cli=" + File(icons, "cli-launcher.properties").absolutePath,
+    )
     if (installerType == "deb") args += listOf("--linux-package-name", "resona-server", "--linux-app-category", "sound")
     commandLine(args)
 }

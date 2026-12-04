@@ -90,6 +90,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material.icons.filled.Checklist
@@ -177,6 +185,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -208,6 +217,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.media3.common.MediaItem
@@ -247,6 +257,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import app.resona.tv.tvPageEntry
 
 class MainActivity : androidx.fragment.app.FragmentActivity() {
     private val dependencies: ResonaDependencies get() = (application as ResonaApplication).dependencies
@@ -383,31 +394,31 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
 
 private enum class Destination { Home, Search, Library, Settings }
 
+private fun destinationIcon(item: Destination): androidx.compose.ui.graphics.vector.ImageVector = when (item) {
+    Destination.Home -> Icons.Outlined.Home
+    Destination.Search -> Icons.Outlined.Search
+    Destination.Library -> Icons.Outlined.LibraryMusic
+    Destination.Settings -> Icons.Outlined.Settings
+}
+
+@Composable
+private fun destinationLabel(item: Destination): String = stringResource(
+    when (item) {
+        Destination.Home -> R.string.tab_home
+        Destination.Search -> R.string.tab_search
+        Destination.Library -> R.string.tab_library
+        Destination.Settings -> R.string.tab_settings
+    },
+)
+
 @Composable
 private fun DestinationIcon(item: Destination) {
-    Icon(
-        when (item) {
-            Destination.Home -> Icons.Default.Home
-            Destination.Search -> Icons.Default.Search
-            Destination.Library -> Icons.Default.LibraryMusic
-            Destination.Settings -> Icons.Default.Settings
-        },
-        contentDescription = item.name,
-    )
+    Icon(destinationIcon(item), contentDescription = null)
 }
 
 @Composable
 private fun DestinationLabel(item: Destination) {
-    Text(
-        stringResource(
-            when (item) {
-                Destination.Home -> R.string.tab_home
-                Destination.Search -> R.string.tab_search
-                Destination.Library -> R.string.tab_library
-                Destination.Settings -> R.string.tab_settings
-            },
-        ),
-    )
+    Text(destinationLabel(item))
 }
 
 /** Android TV / Google TV: driven by a D-pad remote, viewed from across the room. */
@@ -433,6 +444,7 @@ internal fun TvFocusHighlight(content: @Composable () -> Unit) {
         return
     }
     androidx.compose.runtime.CompositionLocalProvider(
+        app.resona.core.designsystem.LocalResonaTv provides true,
         androidx.compose.material3.LocalRippleConfiguration provides androidx.compose.material3.RippleConfiguration(
             color = MaterialTheme.colorScheme.primary,
             rippleAlpha = androidx.compose.material.ripple.RippleAlpha(
@@ -1777,6 +1789,7 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
     val isTv = rememberIsTelevision()
     val contentFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     val railFocus = remember { Destination.entries.associateWith { androidx.compose.ui.focus.FocusRequester() } }
+    val tvPageEntry = remember { app.resona.tv.TvPageEntry() }
     // TV: start with focus on the page (the first Home card), not nowhere — otherwise the first
     // press of the remote only wakes focus up. Retries while the page's first items load, and
     // stops as soon as anything has focus so it never pulls focus away from the viewer.
@@ -1811,6 +1824,22 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
         addingToPlaylist = emptyList()
         showAllSongs = false
         destination = item
+    }
+
+    // TV: Back on the Home tab with nothing open asks before leaving (TV launchers have no swipe-away,
+    // and leaving stops playback).
+    var tvConfirmExit by remember { mutableStateOf(false) }
+    BackHandler(enabled = isTv && destination == Destination.Home && !showNowPlaying && !showEqualizer &&
+        addingToPlaylist.isEmpty() && !tvCovered(-1)) { tvConfirmExit = true }
+    if (tvConfirmExit) {
+        val activity = androidx.activity.compose.LocalActivity.current
+        app.resona.tv.TvExitDialog(
+            onConfirm = {
+                controller?.stop()
+                activity?.finishAndRemoveTask()
+            },
+            onDismiss = { tvConfirmExit = false },
+        )
     }
 
     androidx.compose.runtime.CompositionLocalProvider(
@@ -1862,62 +1891,41 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
             // and navigation bar stay on screen everywhere except full-screen Now Playing.
             // TV: a left rail replaces the bottom bar (a remote reaches it with one press of Left),
             // and content keeps clear of the overscan edges.
-            Row(
+            Column(
                 Modifier.fillMaxSize().padding(padding)
                     .then(if (isTv) Modifier.padding(TvSafeArea).onFocusChanged { if (it.hasFocus) tvAnythingFocused = true } else Modifier),
             ) {
                 if (isTv) {
-                    // Coming back from the page always lands on the current tab — never on whichever
-                    // rail item happens to sit level with the focused card (e.g. play/pause).
-                    NavigationRail(
-                        containerColor = Color.Transparent,
-                        modifier = Modifier
-                            .focusProperties { onEnter = { railFocus.getValue(destination).requestFocus() } }
-                            .focusGroup(),
+                    // TV: tabs across the top (Up from the page's first row always reaches them, and
+                    // entering them lands on the current tab). Exit lives in Settings and on Back
+                    // from Home, never one press away from a tab.
+                    app.resona.tv.TvTopBar(
+                        tabs = Destination.entries.map { app.resona.tv.TvTab(destinationLabel(it), destinationIcon(it)) },
+                        selected = destination.ordinal,
+                        onSelect = { selectDestination(Destination.entries[it]) },
+                        tabFocus = Destination.entries.map { railFocus.getValue(it) },
+                        // Down from a tab: the page's own first control when it names one (Home:
+                        // Resume), else back to where focus was on the page.
+                        contentFocus = if (tvPageEntry.attached > 0 && !tvCovered(-1)) tvPageEntry.requester else contentFocus,
                     ) {
-                        Destination.entries.forEach { item ->
-                            NavigationRailItem(
-                                selected = destination == item,
-                                onClick = { selectDestination(item) },
-                                icon = { DestinationIcon(item) },
-                                label = { DestinationLabel(item) },
-                                // Right always lands in the page, wherever its items happen to sit.
-                                modifier = Modifier.focusRequester(railFocus.getValue(item)).focusProperties { right = contentFocus },
-                            )
-                        }
-                        // TV launchers have no swipe-away: give the app an explicit way out. Stops
-                        // playback too, so nothing keeps playing behind the home screen.
-                        val activity = androidx.activity.compose.LocalActivity.current
-                        NavigationRailItem(
-                            selected = false,
-                            onClick = {
-                                controller?.stop()
-                                activity?.finishAndRemoveTask()
-                            },
-                            icon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null) },
-                            label = { Text(stringResource(R.string.action_exit)) },
-                            modifier = Modifier.focusProperties { right = contentFocus },
-                        )
                         nowPlaying?.let { np ->
-                            Spacer(Modifier.weight(1f))
-                            TvRailNowPlaying(
-                                np,
-                                isPlaying,
-                                progress = progressFraction,
-                                onOpen = { showNowPlaying = true },
-                                onToggle = { controller?.let { if (it.isPlaying) it.pause() else it.play() } },
-                                modifier = Modifier.focusProperties { right = contentFocus },
-                            )
+                            app.resona.tv.TvNowPlayingPill(
+                                title = np.title,
+                                subtitle = np.artist,
+                                playing = isPlaying,
+                                onClick = { showNowPlaying = true },
+                            ) { Artwork(np.title, Modifier.fillMaxSize(), url = np.artworkUrl) }
                         }
                     }
-                    Spacer(Modifier.width(24.dp))
+                    Spacer(Modifier.height(20.dp))
                 }
             Box(
                 Modifier.weight(1f).fillMaxHeight()
-                    // Entering the page from the rail returns to the item focused there last.
+                    // Entering the page from the tabs returns to the item focused there last.
                     .then(if (isTv) Modifier.focusRequester(contentFocus).focusRestorer() else Modifier),
             ) {
                 TvLayer(active = true, covered = tvCovered(-1), takeFocusOnShow = false) {
+                androidx.compose.runtime.CompositionLocalProvider(app.resona.tv.LocalTvPageEntry provides tvPageEntry.takeIf { isTv }) {
                 if (reduceMotion) {
                     DestinationContent(destination)
                 } else {
@@ -1927,6 +1935,7 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
                         transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
                         label = "destination",
                     ) { selected -> DestinationContent(selected) }
+                }
                 }
                 }
 
@@ -2453,79 +2462,6 @@ private fun FullscreenVideo(controller: MediaController, onExit: () -> Unit) {
     }
 }
 
-/**
- * Music / Video switch for a video file, in the Now Playing top bar where it never covers the
- * picture. The selected half slides, so the change reads as one control, not two buttons.
- */
-@Composable
-private fun VideoMusicSwitch(musicMode: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
-    val options = listOf(true to R.string.mode_music, false to R.string.mode_video)
-    val selectedIndex = if (musicMode) 0 else 1
-    val segment = 84.dp
-    val thumbOffset by androidx.compose.animation.core.animateDpAsState(segment * selectedIndex, label = "modeThumb")
-    Box(
-        modifier
-            .clip(RoundedCornerShape(50))
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
-            .padding(3.dp)
-            .selectableGroup(),
-    ) {
-        Box(
-            Modifier.offset(x = thumbOffset).size(width = segment, height = 34.dp)
-                .clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary),
-        )
-        Row {
-            options.forEachIndexed { index, (music, label) ->
-                val selected = index == selectedIndex
-                val color by animateColorAsState(
-                    if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                    label = "modeLabel",
-                )
-                Box(
-                    Modifier.size(width = segment, height = 34.dp).clip(RoundedCornerShape(50))
-                        .selectable(
-                            selected = selected,
-                            role = androidx.compose.ui.semantics.Role.Tab,
-                            onClick = { onChange(music) },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(stringResource(label), color = color, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-    }
-}
-
-/**
- * A toggle for the Now Playing bottom bar: icon plus a short label when [showLabel] (so "Lyrics"
- * is never a guess), tinted and filled while [selected].
- */
-@Composable
-private fun NowPlayingBarToggle(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    showLabel: Boolean = false,
-) {
-    val bg by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent, label = "barToggleBg",
-    )
-    val tint = if (selected) MaterialTheme.colorScheme.primary else LocalContentColor.current
-    Row(
-        Modifier.height(40.dp).clip(RoundedCornerShape(50)).background(bg)
-            .semantics { this.selected = selected }
-            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = label, onClick = onClick)
-            .padding(horizontal = if (showLabel) 14.dp else 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(icon, contentDescription = if (showLabel) null else label, tint = tint, modifier = Modifier.size(22.dp))
-        if (showLabel) Text(label, color = tint, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NowPlayingScreen(
@@ -2626,12 +2562,8 @@ private fun NowPlayingScreen(
         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = stringResource(R.string.action_close)) }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                if (isVideo) {
-                    VideoMusicSwitch(musicMode, { setMusicMode(it) })
-                } else {
-                    Text(stringResource(R.string.now_playing_title), style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                Text(stringResource(R.string.now_playing_title), style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (isVideo && !musicMode) {
                 IconButton(onClick = { videoExpanded = !videoExpanded }) {
@@ -2715,36 +2647,6 @@ private fun NowPlayingScreen(
             }
         }
     }
-    val trackActions: @Composable () -> Unit = {
-        Row(if (isTv) Modifier else Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            if (onAddToPlaylist != null) {
-                IconButton(onClick = onAddToPlaylist) {
-                    Icon(
-                        Icons.Default.PlaylistAdd,
-                        contentDescription = stringResource(R.string.playlist_add_to),
-                    )
-                }
-            }
-            if (canDownload) {
-                IconButton(onClick = onDownload, enabled = !isDownloaded) {
-                    Icon(
-                        if (isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
-                        contentDescription = if (isDownloaded) stringResource(R.string.downloaded) else stringResource(R.string.download_offline),
-                        tint = if (isDownloaded) MaterialTheme.colorScheme.primary else LocalContentColor.current,
-                    )
-                }
-            }
-            if (canFavorite) {
-                IconButton(onClick = onToggleFavorite) {
-                    Icon(
-                        if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = if (isFavorite) stringResource(R.string.remove_favourite) else stringResource(R.string.add_favourite),
-                        tint = if (isFavorite) MaterialTheme.colorScheme.primary else LocalContentColor.current,
-                    )
-                }
-            }
-        }
-    }
     val seekBlock: @Composable () -> Unit = {
         SeekBar(
             positionMs = positionMs,
@@ -2766,70 +2668,6 @@ private fun NowPlayingScreen(
             )
         }
     }
-    val transportRow: @Composable () -> Unit = {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = if (isTv) Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally) else Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            var shuffleOn by remember { mutableStateOf(controller.shuffleModeEnabled) }
-            IconButton(onClick = {
-                shuffleOn = !shuffleOn
-                controller.shuffleModeEnabled = shuffleOn
-            }) {
-                Icon(
-                    Icons.Default.Shuffle,
-                    contentDescription = stringResource(
-                        if (shuffleOn) R.string.action_shuffle_on else R.string.action_shuffle_off,
-                    ),
-                    tint = if (shuffleOn) MaterialTheme.colorScheme.primary else LocalContentColor.current,
-                )
-            }
-            IconButton(onClick = { controller.seekToPreviousMediaItem() }) {
-                Icon(Icons.Default.SkipPrevious, contentDescription = stringResource(R.string.action_previous))
-            }
-            ResonaCircleButton(
-                modifier = Modifier.focusRequester(playFocus),
-                onClick = { if (controller.isPlaying) controller.pause() else controller.play() },
-                contentDescription = if (isPlaying) stringResource(R.string.action_pause) else stringResource(R.string.action_play),
-                primary = true,
-            ) {
-                if (buffering && !isPlaying) {
-                    Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    }
-                } else {
-                    Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(34.dp))
-                }
-            }
-            IconButton(onClick = { controller.seekToNextMediaItem() }) {
-                Icon(Icons.Default.SkipNext, contentDescription = stringResource(R.string.action_next))
-            }
-            var repeatMode by remember { mutableStateOf(controller.repeatMode) }
-            IconButton(onClick = {
-                // Off -> All -> One -> Off, the order listeners expect from one repeat control.
-                repeatMode = when (repeatMode) {
-                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                    else -> Player.REPEAT_MODE_OFF
-                }
-                controller.repeatMode = repeatMode
-            }) {
-                Icon(
-                    if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                    contentDescription = stringResource(
-                        when (repeatMode) {
-                            Player.REPEAT_MODE_OFF -> R.string.action_repeat_off
-                            Player.REPEAT_MODE_ALL -> R.string.action_repeat_all
-                            else -> R.string.action_repeat_one
-                        },
-                    ),
-                    tint = if (repeatMode == Player.REPEAT_MODE_OFF) LocalContentColor.current else MaterialTheme.colorScheme.primary,
-                )
-            }
-        }
-    }
-
     val backdropColor = MaterialTheme.colorScheme.background
     androidx.compose.material3.Surface(
         modifier = Modifier
@@ -2866,110 +2704,170 @@ private fun NowPlayingScreen(
         app.resona.playback.AmbientBackdrop(glow, backdropColor)
         BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         val artworkSize = minOf(maxWidth - 48.dp, maxHeight * 0.42f).coerceAtLeast(64.dp)
+        // Song · Video · Lyrics. Song on a video file plays it as audio (video track off); Video
+        // turns the picture back on; Lyrics keeps whichever of the two was playing.
+        val currentView = when {
+            (if (isTv) tvPanel == NowPlayingPage.Lyrics else onLyricsPage) -> app.resona.playback.NowPlayingView.Lyrics
+            isVideo && !musicMode -> app.resona.playback.NowPlayingView.Video
+            else -> app.resona.playback.NowPlayingView.Song
+        }
+        fun selectView(view: app.resona.playback.NowPlayingView) {
+            showQueue = false
+            when (view) {
+                app.resona.playback.NowPlayingView.Song -> {
+                    if (isTv) tvPanel = NowPlayingPage.Art else showPage(NowPlayingPage.Art)
+                    if (isVideo && !musicMode) setMusicMode(true)
+                }
+                app.resona.playback.NowPlayingView.Video -> {
+                    if (isTv) tvPanel = NowPlayingPage.Art else showPage(NowPlayingPage.Art)
+                    if (musicMode) setMusicMode(false)
+                }
+                app.resona.playback.NowPlayingView.Lyrics ->
+                    if (isTv) tvPanel = NowPlayingPage.Lyrics else showPage(NowPlayingPage.Lyrics)
+            }
+        }
+        val sleeping = sleepState != app.resona.core.player.audio.SleepTimerState.Idle
         if (isTv) {
-            // TV: cover (or lyrics / up next) on the left, everything you act on on the right.
-            // Play/pause takes focus on open, so OK on the remote toggles playback straight away.
+            // TV: one row across the top (close, the view switch, where it plays), the picture or
+            // lyrics on the left with title, timeline and transport on the right, and every action
+            // spread across the full width at the bottom. Play/pause takes focus on open, so OK on
+            // the remote toggles playback straight away; Down reaches the actions.
             LaunchedEffect(Unit) { runCatching { playFocus.requestFocus() } }
             LaunchedEffect(tvPanel) { tvLyricsOpen = tvPanel == NowPlayingPage.Lyrics }
-            val tvArtSize = minOf(maxHeight - 54.dp, maxWidth * 0.42f)
-            Row(
-                Modifier.fillMaxSize().padding(TvSafeArea),
-                horizontalArrangement = Arrangement.spacedBy(48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.weight(0.45f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    when {
-                        showQueue -> Column(Modifier.fillMaxSize()) {
-                            Text(stringResource(R.string.panel_up_next), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(10.dp))
-                            QueuePanel(controller, onQueueChanged)
-                        }
-                        tvPanel == NowPlayingPage.Lyrics -> LyricsPanel(lyrics, positionMs)
-                        else -> if (nowPlaying.mimeType?.startsWith("video/") == true && !musicMode && !videoFullscreen) {
-                            VideoPlayerSurface(controller, Modifier.size(tvArtSize).clip(RoundedCornerShape(12.dp)), onView = { videoView = it })
-                        } else {
-                            Artwork(
+            val wideLeft = currentView != app.resona.playback.NowPlayingView.Song || showQueue
+            Column(Modifier.fillMaxSize().padding(TvSafeArea)) {
+                Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        app.resona.core.designsystem.ResonaRoundButton(
+                            Icons.Default.KeyboardArrowDown,
+                            stringResource(R.string.action_close),
+                            onClick = onClose,
+                            size = 48.dp,
+                        )
+                        Spacer(Modifier.width(16.dp))
+                        Text(
+                            stringResource(R.string.now_playing_title).uppercase(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp,
+                            maxLines = 1,
+                        )
+                    }
+                    app.resona.playback.NowPlayingViewSwitch(currentView, isVideo, { selectView(it) }, fillWidth = false)
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                        Box(Modifier.widthIn(max = 260.dp)) { app.resona.playback.OutputControls() }
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+                Row(
+                    Modifier.fillMaxWidth().weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(44.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BoxWithConstraints(Modifier.weight(if (wideLeft) 0.54f else 0.38f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        val art = minOf(maxWidth, maxHeight)
+                        when {
+                            showQueue -> Column(Modifier.fillMaxSize()) {
+                                Text(stringResource(R.string.panel_up_next), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(10.dp))
+                                QueuePanel(controller, onQueueChanged)
+                            }
+                            currentView == app.resona.playback.NowPlayingView.Lyrics -> LyricsPanel(lyrics, positionMs)
+                            currentView == app.resona.playback.NowPlayingView.Video -> if (!videoFullscreen) {
+                                VideoPlayerSurface(
+                                    controller,
+                                    Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(Color.Black),
+                                    onView = { videoView = it },
+                                )
+                            }
+                            else -> Artwork(
                                 nowPlaying.title,
-                                Modifier.size(tvArtSize).clip(RoundedCornerShape(12.dp)),
+                                Modifier.size(art).shadow(24.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)),
                                 url = nowPlaying.artworkUrl,
                             )
                         }
                     }
-                }
-                Column(Modifier.weight(0.55f), verticalArrangement = Arrangement.Center) {
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        NowPlayingPanelChip(stringResource(R.string.now_playing_title), tvPanel == NowPlayingPage.Art && !showQueue) {
-                            tvPanel = NowPlayingPage.Art; showQueue = false
-                        }
-                        NowPlayingPanelChip(stringResource(R.string.panel_lyrics), tvPanel == NowPlayingPage.Lyrics && !showQueue) {
-                            tvPanel = NowPlayingPage.Lyrics; showQueue = false
-                        }
-                        NowPlayingPanelChip(stringResource(R.string.panel_up_next), showQueue) { showQueue = true }
-                        if (isVideo) {
-                            // A TV has no full-screen button on the picture: these sit with the
-                            // other chips, where the remote already goes.
-                            NowPlayingPanelChip(stringResource(if (musicMode) R.string.mode_video else R.string.mode_music), false) {
-                                setMusicMode(!musicMode)
-                            }
-                            if (!musicMode) {
-                                NowPlayingPanelChip(stringResource(R.string.video_fullscreen), false) {
-                                    tvPanel = NowPlayingPage.Art; showQueue = false; videoFullscreen = true
-                                }
-                            }
-                        }
+                    Column(Modifier.weight(if (wideLeft) 0.46f else 0.62f), verticalArrangement = Arrangement.Center) {
+                        Text(
+                            nowPlaying.title,
+                            fontSize = 34.sp,
+                            lineHeight = 40.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                        )
+                        Text(
+                            nowPlaying.artist,
+                            fontSize = 20.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        failureNotice()
+                        Spacer(Modifier.height(20.dp))
+                        seekBlock()
+                        Spacer(Modifier.height(14.dp))
+                        app.resona.playback.NowPlayingTransport(controller, isPlaying, buffering, playFocus = playFocus)
                     }
-                    Spacer(Modifier.height(20.dp))
-                    titleBlock()
-                    failureNotice()
-                    Spacer(Modifier.height(20.dp))
-                    seekBlock()
-                    Spacer(Modifier.height(16.dp))
-                    transportRow()
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { app.resona.playback.OutputControls() }
-                        trackActions()
-                        Box {
-                            IconButton(onClick = { showMoreMenu = true }) {
-                                Icon(
-                                    Icons.Default.MoreVert,
-                                    contentDescription = stringResource(R.string.nowplaying_more),
-                                    tint = if (sleepState != app.resona.core.player.audio.SleepTimerState.Idle) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        LocalContentColor.current
-                                    },
-                                )
-                            }
-                            NowPlayingMoreMenu(
-                                expanded = showMoreMenu,
-                                onDismiss = { showMoreMenu = false },
-                                onEqualizer = onOpenEqualizer,
-                                onSpeed = { showSpeedSheet = true },
-                                onSleep = { showSleepSheet = true },
-                            )
-                        }
+                }
+                Spacer(Modifier.height(18.dp))
+                // Every action at the same size, spread across the width under the picture and
+                // the transport, each with its name so nothing is a guess from the sofa.
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Top) {
+                    if (canFavorite) app.resona.playback.NowPlayingAction(
+                        if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        stringResource(if (isFavorite) R.string.np_action_liked else R.string.np_action_like),
+                        onToggleFavorite,
+                        active = isFavorite,
+                    )
+                    if (onAddToPlaylist != null) app.resona.playback.NowPlayingAction(
+                        Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.np_action_add), onAddToPlaylist,
+                    )
+                    app.resona.playback.NowPlayingAction(
+                        app.resona.playback.UpNextIcon, stringResource(R.string.panel_up_next), { showQueue = !showQueue }, active = showQueue,
+                    )
+                    if (currentView == app.resona.playback.NowPlayingView.Video) app.resona.playback.NowPlayingAction(
+                        Icons.Filled.Fullscreen, stringResource(R.string.video_fullscreen),
+                        { tvPanel = NowPlayingPage.Art; showQueue = false; videoFullscreen = true },
+                    )
+                    app.resona.playback.NowPlayingAction(
+                        Icons.Default.Bedtime, stringResource(R.string.np_action_sleep), { showSleepSheet = true }, active = sleeping,
+                    )
+                    app.resona.playback.NowPlayingAction(Icons.Default.Speed, stringResource(R.string.np_action_speed), { showSpeedSheet = true })
+                    app.resona.playback.NowPlayingAction(Icons.Default.Tune, stringResource(R.string.np_action_equalizer), onOpenEqualizer)
+                    if (onEditDetails != null || canDownload) Box {
+                        app.resona.playback.NowPlayingAction(Icons.Filled.MoreHoriz, stringResource(R.string.np_action_more), { showMoreMenu = true })
+                        NowPlayingMoreMenu(
+                            expanded = showMoreMenu,
+                            onDismiss = { showMoreMenu = false },
+                            onEqualizer = onOpenEqualizer,
+                            onSpeed = { showSpeedSheet = true },
+                            onSleep = { showSleepSheet = true },
+                            onEditDetails = onEditDetails,
+                            onDownload = if (canDownload && !isDownloaded) onDownload else null,
+                            showTuning = false,
+                        )
                     }
                 }
             }
-        } else Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-            // Top: close, the Music/Video switch for videos, more. Middle: the cover (or video) or
-            // the lyrics, in the same place. Bottom: what's playing, the timeline, the transport,
-            // then one bar for where it plays, Lyrics and Up next. Nothing floats over the picture.
+        } else Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+            // Top: close, "Now playing", more; then Song · Video · Lyrics across the full width.
+            // Middle: the cover, the video or the lyrics, in the same place (swipe sideways too).
+            // Bottom: what's playing, the timeline, the transport across the full width, then one
+            // row for where it plays and the quick actions. Nothing floats over the picture.
             topBar()
+            app.resona.playback.NowPlayingViewSwitch(currentView, isVideo, { selectView(it) }, Modifier.fillMaxWidth())
             failureNotice()
-            // Cover and lyrics share one space: swipe sideways, or tap Lyrics in the bottom bar.
+            Spacer(Modifier.height(12.dp))
             // Expanded video: the pager reaches past the side margins so the picture runs edge to edge.
             val edgeToEdge = videoExpanded && isVideo && !musicMode
             androidx.compose.foundation.pager.HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxWidth().weight(1f).then(
                     if (edgeToEdge) Modifier.layout { measurable, constraints ->
-                        val extra = 48.dp.roundToPx()
+                        val extra = 40.dp.roundToPx()
                         val wide = constraints.maxWidth + extra
                         val placeable = measurable.measure(constraints.copy(minWidth = wide, maxWidth = wide))
                         layout(constraints.maxWidth, placeable.height) { placeable.place(-extra / 2, 0) }
@@ -3010,30 +2908,26 @@ private fun NowPlayingScreen(
                             Artwork(nowPlaying.title, artModifier, url = nowPlaying.artworkUrl)
                         }
                     }
-                    NowPlayingPage.Lyrics -> Box(Modifier.padding(horizontal = if (edgeToEdge) 24.dp else 0.dp)) { LyricsPanel(lyrics, positionMs) }
+                    NowPlayingPage.Lyrics -> Box(Modifier.padding(horizontal = if (edgeToEdge) 20.dp else 0.dp)) { LyricsPanel(lyrics, positionMs) }
                 }
             }
             Spacer(Modifier.height(20.dp))
             titleBlock()
             Spacer(Modifier.height(14.dp))
             seekBlock()
-            Spacer(Modifier.height(14.dp))
-            transportRow()
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.height(10.dp))
+            app.resona.playback.NowPlayingTransport(controller, isPlaying, buffering, playFocus = playFocus)
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { app.resona.playback.OutputControls() }
-                NowPlayingBarToggle(
-                    icon = Icons.Default.Subtitles,
-                    label = stringResource(R.string.panel_lyrics),
-                    selected = onLyricsPage,
-                    showLabel = true,
-                    onClick = { showPage(if (onLyricsPage) NowPlayingPage.Art else NowPlayingPage.Lyrics) },
+                if (onAddToPlaylist != null) app.resona.playback.NowPlayingAction(
+                    Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.np_action_add), onAddToPlaylist, showLabel = false,
                 )
-                NowPlayingBarToggle(
-                    icon = Icons.AutoMirrored.Filled.QueueMusic,
-                    label = stringResource(R.string.now_playing_queue_open),
-                    selected = showQueue,
-                    onClick = { showQueue = true },
+                app.resona.playback.NowPlayingAction(
+                    Icons.Default.Bedtime, stringResource(R.string.np_action_sleep), { showSleepSheet = true }, active = sleeping, showLabel = false,
+                )
+                app.resona.playback.NowPlayingAction(
+                    app.resona.playback.UpNextIcon, stringResource(R.string.now_playing_queue_open), { showQueue = true }, active = showQueue, showLabel = false,
                 )
             }
         }
@@ -3098,8 +2992,18 @@ private fun NowPlayingMoreMenu(
     onSleep: () -> Unit,
     onAddToPlaylist: (() -> Unit)? = null,
     onEditDetails: (() -> Unit)? = null,
+    onDownload: (() -> Unit)? = null,
+    /** False where equalizer, speed and sleep already have their own buttons (TV). */
+    showTuning: Boolean = true,
 ) {
     androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (onDownload != null) {
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text(stringResource(R.string.download_offline)) },
+                leadingIcon = { Icon(Icons.Default.Download, contentDescription = null) },
+                onClick = { onDismiss(); onDownload() },
+            )
+        }
         if (onEditDetails != null) {
             androidx.compose.material3.DropdownMenuItem(
                 text = { Text(stringResource(R.string.admin_edit_details)) },
@@ -3114,21 +3018,23 @@ private fun NowPlayingMoreMenu(
                 onClick = { onDismiss(); onAddToPlaylist() },
             )
         }
-        androidx.compose.material3.DropdownMenuItem(
-            text = { Text(stringResource(R.string.equalizer_title)) },
-            leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
-            onClick = { onDismiss(); onEqualizer() },
-        )
-        androidx.compose.material3.DropdownMenuItem(
-            text = { Text(stringResource(R.string.speed_title)) },
-            leadingIcon = { Icon(Icons.Default.Speed, contentDescription = null) },
-            onClick = { onDismiss(); onSpeed() },
-        )
-        androidx.compose.material3.DropdownMenuItem(
-            text = { Text(stringResource(R.string.sleep_timer_title)) },
-            leadingIcon = { Icon(Icons.Default.Bedtime, contentDescription = null) },
-            onClick = { onDismiss(); onSleep() },
-        )
+        if (showTuning) {
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text(stringResource(R.string.equalizer_title)) },
+                leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
+                onClick = { onDismiss(); onEqualizer() },
+            )
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text(stringResource(R.string.speed_title)) },
+                leadingIcon = { Icon(Icons.Default.Speed, contentDescription = null) },
+                onClick = { onDismiss(); onSpeed() },
+            )
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text(stringResource(R.string.sleep_timer_title)) },
+                leadingIcon = { Icon(Icons.Default.Bedtime, contentDescription = null) },
+                onClick = { onDismiss(); onSleep() },
+            )
+        }
     }
 }
 
@@ -3642,22 +3548,51 @@ private fun TvHomeScreen(
     onOpenArtist: ((app.resona.core.model.Artist) -> Unit)?,
     onAddToPlaylist: ((Track) -> Unit)?,
 ) {
-    val newInLibrary = remember(listTracks) { listTracks.take(40) }
+    // The hero takes the last song played (or, on a fresh install, the first in the library), so the
+    // shelves below skip it rather than show it twice.
+    val hero = recentlyPlayed.firstOrNull() ?: quickAccess.firstOrNull()
+    val heroList = if (recentlyPlayed.isNotEmpty()) recentlyPlayed else quickAccess
+    val newInLibrary = remember(tracks, hero) { tracks.filter { it.id != hero?.id }.distinctBy { it.id.value }.take(40) }
+    val pb = LocalRowPlayback.current
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val resumeFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    // App start: put focus on Resume. The shell's own start-up focus lands on whatever loaded
+    // first (often a shelf further down), which skips past the hero. Once per launch: selecting the
+    // Home tab later leaves focus on the tabs, like every other tab.
+    LaunchedEffect(hero != null) {
+        if (hero == null || app.resona.tv.TvStartFocus.done) return@LaunchedEffect
+        repeat(10) {
+            if (runCatching { resumeFocus.requestFocus() }.isSuccess) { app.resona.tv.TvStartFocus.done = true; return@LaunchedEffect }
+            kotlinx.coroutines.delay(100)
+        }
+    }
     LazyColumn(
         Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
+        verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        item {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(stringResource(R.string.tab_home), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Text(
-                    serverName,
-                    Modifier.padding(start = 14.dp, bottom = 4.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        if (hero != null) item(key = "hero") {
+            val heroAlbum = hero.album
+            app.resona.tv.TvContinueHero(
+                title = hero.title,
+                subtitle = listOfNotNull(hero.artist.name.takeIf { it.isNotBlank() }, heroAlbum?.title).joinToString(" · "),
+                artworkUrl = hero.artworkUrl,
+                onResume = { onPlay(heroList, 0) },
+                onShuffle = if (tracks.size > 1) ({ onPlay(tracks.shuffled(), 0) }) else null,
+                onOpenAlbum = heroAlbum?.let { a -> { onOpenAlbum(a) } },
+                live = hero.recordingId.value == pb.currentMediaId,
+                resumeFocus = resumeFocus,
+                // Focus only scrolls far enough to show the button; show the whole card instead.
+                modifier = Modifier.onFocusChanged {
+                    if (it.hasFocus) scope.launch {
+                        // After the focus system's own bring-into-view has started, or it wins.
+                        androidx.compose.runtime.withFrameNanos { }
+                        listState.animateScrollToItem(0)
+                    }
+                },
+            )
         }
         item {
             when {
@@ -3672,18 +3607,11 @@ private fun TvHomeScreen(
                 else -> Unit
             }
         }
-        if (quickAccess.isNotEmpty()) item {
-            TvShelf(stringResource(R.string.home_quick_access)) {
-                itemsIndexed(quickAccess, key = { _, t -> "quick-${t.id.value}" }) { index, track ->
-                    TvTrackCard(track, { onPlay(quickAccess, index) }, onOpenAlbum, onOpenArtist, onAddToPlaylist)
-                }
-            }
-        }
-        if (recentlyPlayed.isNotEmpty()) item {
-            val shown = recentlyPlayed.take(20)
+        if (recentlyPlayed.size > 1) item {
+            val shown = recentlyPlayed.drop(1).take(20)
             TvShelf(
                 stringResource(R.string.home_recently_played),
-                trailing = if (recentlyPlayed.size > shown.size) {
+                trailing = if (recentlyPlayed.size > shown.size + 1) {
                     { TextButton(onClick = onShowAllRecent) { Text(stringResource(R.string.home_show_all)) } }
                 } else {
                     null
@@ -4198,12 +4126,13 @@ private fun SearchScreen(
         (if (query.isBlank()) recent.take(500).map { it.toTrack(provider) } else results).dedupe()
     }
     var filter by rememberSaveable { mutableStateOf("all") }
+    val isTvSearch = rememberIsTelevision()
     val searchField: @Composable () -> Unit = {
         val remote = rememberRemoteTextField()
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text(stringResource(R.string.search_hint)) },
+            placeholder = { Text(stringResource(if (isTvSearch) R.string.search_press_ok else R.string.search_hint)) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             trailingIcon = {
                 if (query.isNotEmpty()) {
@@ -4227,7 +4156,8 @@ private fun SearchScreen(
                     }
                 }
             },
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(if (isTvSearch) 32.dp else 12.dp),
+            textStyle = if (isTvSearch) MaterialTheme.typography.titleLarge else LocalTextStyle.current,
             colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -4241,38 +4171,42 @@ private fun SearchScreen(
             ),
             singleLine = true,
             readOnly = remote.readOnly,
-            modifier = Modifier.fillMaxWidth().remoteFriendly(remote),
+            // TV: Down from the Search tab lands here first.
+            modifier = Modifier.fillMaxWidth().remoteFriendly(remote).let { if (isTvSearch) it.tvPageEntry() else it },
         )
     }
+    val filterIcons = mapOf(
+        "all" to null,
+        "songs" to Icons.Filled.MusicNote,
+        "artists" to Icons.Default.Person,
+        "albums" to Icons.Default.Album,
+    )
     val filters = listOf("all" to R.string.filter_all, "songs" to R.string.section_tracks,
         "artists" to R.string.search_artists, "albums" to R.string.search_albums)
 
     if (rememberIsTelevision()) {
-        // TV: query, filters and recent searches on the left; results browse on the right.
-        TvTwoPane(
-            leftWidth = 320.dp,
-            left = {
-                TvTitle(stringResource(R.string.search_title), stringResource(R.string.search_prompt))
-                Spacer(Modifier.height(18.dp))
-                searchField()
-                Spacer(Modifier.height(14.dp))
-                filters.chunked(2).forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-                        pair.forEach { (key, label) -> NowPlayingPanelChip(stringResource(label), filter == key) { filter = key } }
-                    }
+        // TV: one wide search field across the top, filters with icons under it, then results
+        // (artists and albums as shelves, songs as rows) across the full width.
+        Column(Modifier.fillMaxSize()) {
+            searchField()
+            Spacer(Modifier.height(16.dp))
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp, horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                filters.forEach { (key, label) ->
+                    app.resona.core.designsystem.ResonaPillButton(stringResource(label), filterIcons[key], { filter = key }, selected = filter == key)
                 }
                 if (query.isBlank() && recentSearches.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(stringResource(R.string.search_recent), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(12.dp))
                     recentSearches.take(4).forEach { term ->
-                        TextButton(onClick = { query = term }) {
-                            Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text(term, Modifier.padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        app.resona.core.designsystem.ResonaPillButton(term, Icons.Default.History, { query = term })
                     }
                 }
-            },
-        ) {
+            }
+            Spacer(Modifier.height(12.dp))
+            Box(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
                 if (searching) item { androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 if (searchFailed) item {
@@ -4319,6 +4253,7 @@ private fun SearchScreen(
                     )
                 }
             }
+            }
         }
         return
     }
@@ -4362,7 +4297,7 @@ private fun SearchScreen(
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(filters) { (key, label) ->
-                        NowPlayingPanelChip(stringResource(label), filter == key) { filter = key }
+                        app.resona.core.designsystem.ResonaPillButton(stringResource(label), filterIcons[key], { filter = key }, selected = filter == key)
                     }
                 }
             }
@@ -4830,56 +4765,77 @@ private fun LibraryScreen(
     }
 
     if (rememberIsTelevision()) {
-        // TV: the pinned lists and "New" stay put on the left; playlists are a cover grid.
-        TvTwoPane(
-            left = {
-                TvTitle(stringResource(R.string.tab_library))
-                Spacer(Modifier.height(20.dp))
-                SmartListRow(
-                    icon = Icons.AutoMirrored.Filled.QueueMusic,
-                    tint = MaterialTheme.colorScheme.tertiary,
-                    title = stringResource(R.string.all_songs),
-                    subtitle = androidx.compose.ui.res.pluralStringResource(R.plurals.song_count, songCount, songCount),
-                    onClick = onOpenAllSongs,
+        // TV: a side list of the library's sections (like Settings) with Playlists, shown on the
+        // right, selected; the other sections open their own pages. Playlists are a cover grid
+        // under a header with New playlist.
+        Row(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.width(300.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                app.resona.tv.TvPageTitle(stringResource(R.string.tab_library), Modifier.padding(bottom = 10.dp))
+                app.resona.tv.TvSideItem(
+                    Icons.AutoMirrored.Filled.QueueMusic, app.resona.core.designsystem.ResonaTile.Teal,
+                    stringResource(R.string.section_playlists), onClick = {}, value = playlists.size.toString(),
+                    selected = true, showChevron = false, height = 54.dp,
                 )
-                SmartListRow(
-                    icon = Icons.Default.Favorite,
-                    tint = MaterialTheme.colorScheme.primary,
-                    title = stringResource(R.string.smart_liked_songs),
-                    subtitle = androidx.compose.ui.res.pluralStringResource(R.plurals.song_count, favouriteCount, favouriteCount),
-                    onClick = onOpenFavourites,
+                app.resona.tv.TvSideItem(
+                    Icons.Filled.MusicNote, app.resona.core.designsystem.ResonaTile.Gray,
+                    stringResource(R.string.all_songs), onOpenAllSongs, value = songCount.toString(), height = 54.dp,
                 )
-                SmartListRow(
-                    icon = Icons.Default.DownloadDone,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    title = stringResource(R.string.smart_downloaded),
-                    subtitle = androidx.compose.ui.res.pluralStringResource(R.plurals.song_count, offlineCount, offlineCount),
-                    onClick = onOpenOffline,
+                app.resona.tv.TvSideItem(
+                    Icons.Default.Favorite, app.resona.core.designsystem.ResonaTile.Pink,
+                    stringResource(R.string.smart_liked_songs), onOpenFavourites, value = favouriteCount.toString(), height = 54.dp,
                 )
-                if (onCreatePlaylist != null) {
-                    Spacer(Modifier.height(16.dp))
-                    androidx.compose.material3.FilledTonalButton(onClick = { creating = true }) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text(stringResource(R.string.playlist_new), Modifier.padding(start = 6.dp))
+                app.resona.tv.TvSideItem(
+                    Icons.Default.DownloadDone, app.resona.core.designsystem.ResonaTile.Green,
+                    stringResource(R.string.smart_downloaded), onOpenOffline, value = offlineCount.toString(), height = 54.dp,
+                )
+                if (onOpenAlbums != null) app.resona.tv.TvSideItem(
+                    Icons.Default.Album, app.resona.core.designsystem.ResonaTile.Orange,
+                    stringResource(R.string.albums), onOpenAlbums, value = albumCount.toString(), height = 54.dp,
+                )
+                if (onOpenArtists != null) app.resona.tv.TvSideItem(
+                    Icons.Default.Person, app.resona.core.designsystem.ResonaTile.Purple,
+                    stringResource(R.string.artists), onOpenArtists, value = artistCount.toString(), height = 54.dp,
+                )
+            }
+            Spacer(Modifier.width(40.dp))
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                Row(Modifier.fillMaxWidth().height(60.dp).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.section_playlists), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        playlists.size.toString(),
+                        Modifier.weight(1f),
+                        fontSize = 19.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (onCreatePlaylist != null) {
+                        app.resona.core.designsystem.ResonaPillButton(
+                            stringResource(R.string.playlist_new), Icons.Default.Add, { creating = true },
+                        )
                     }
                 }
-            },
-        ) {
-            if (playlists.isEmpty()) {
-                Text(
-                    stringResource(if (onCreatePlaylist != null) R.string.playlist_none_yet_create else R.string.playlist_none_yet),
-                    Modifier.align(Alignment.Center),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Column(Modifier.fillMaxSize()) {
-                    Text(stringResource(R.string.section_playlists), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(12.dp))
+                if (playlists.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            stringResource(if (onCreatePlaylist != null) R.string.playlist_none_yet_create else R.string.playlist_none_yet),
+                            fontSize = 19.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else BoxWithConstraints(Modifier.fillMaxSize()) {
+                    // Four even columns that fill the pane edge to edge.
+                    val columns = 4
+                    val gap = 20.dp
+                    val cardWidth = (maxWidth - 16.dp - gap * (columns - 1)) / columns
                     androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                        columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(148.dp),
+                        columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(columns),
                         contentPadding = PaddingValues(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(gap),
+                        verticalArrangement = Arrangement.spacedBy(gap),
                     ) {
                         items(playlists.size, key = { playlists[it].remoteId }) { i ->
                             val pl = playlists[i]
@@ -4888,6 +4844,7 @@ private fun LibraryScreen(
                                 subtitle = pl.trackCount?.let { androidx.compose.ui.res.pluralStringResource(R.plurals.song_count, it, it) },
                                 artworkUrl = LocalArtworkResolver.current(pl.coverArtId),
                                 onClick = { onOpenPlaylist(pl) },
+                                width = cardWidth,
                             )
                         }
                     }
@@ -4910,50 +4867,35 @@ private fun LibraryScreen(
             Spacer(Modifier.height(16.dp))
         }
 
+        // One grouped list with coloured icon tiles, the same pattern as Settings.
         item {
-            SmartListRow(
-                icon = Icons.AutoMirrored.Filled.QueueMusic,
-                tint = MaterialTheme.colorScheme.tertiary,
-                title = stringResource(R.string.all_songs),
-                subtitle = androidx.compose.ui.res.pluralStringResource(R.plurals.song_count, songCount, songCount),
-                onClick = onOpenAllSongs,
-            )
-        }
-        if (onOpenAlbums != null && albumCount > 0) item {
-            SmartListRow(
-                icon = Icons.Default.Album,
-                tint = MaterialTheme.colorScheme.secondary,
-                title = stringResource(R.string.albums),
-                subtitle = androidx.compose.ui.res.pluralStringResource(R.plurals.album_count, albumCount, albumCount),
-                onClick = onOpenAlbums,
-            )
-        }
-        if (onOpenArtists != null && artistCount > 0) item {
-            SmartListRow(
-                icon = Icons.Default.Person,
-                tint = MaterialTheme.colorScheme.primary,
-                title = stringResource(R.string.search_artists),
-                subtitle = androidx.compose.ui.res.pluralStringResource(R.plurals.artist_count, artistCount, artistCount),
-                onClick = onOpenArtists,
-            )
-        }
-        item {
-            SmartListRow(
-                icon = Icons.Default.Favorite,
-                tint = MaterialTheme.colorScheme.primary,
-                title = stringResource(R.string.smart_liked_songs),
-                subtitle = androidx.compose.ui.res.pluralStringResource(R.plurals.song_count, favouriteCount, favouriteCount),
-                onClick = onOpenFavourites,
-            )
-        }
-        item {
-            SmartListRow(
-                icon = Icons.Default.DownloadDone,
-                tint = MaterialTheme.colorScheme.secondary,
-                title = stringResource(R.string.smart_downloaded),
-                subtitle = androidx.compose.ui.res.pluralStringResource(R.plurals.song_count, offlineCount, offlineCount),
-                onClick = onOpenOffline,
-            )
+            app.resona.core.designsystem.ResonaListGroup {
+                app.resona.core.designsystem.ResonaListRow(
+                    stringResource(R.string.all_songs),
+                    icon = Icons.Filled.MusicNote, tile = app.resona.core.designsystem.ResonaTile.Gray,
+                    value = songCount.toString(), onClick = onOpenAllSongs,
+                )
+                if (onOpenAlbums != null && albumCount > 0) app.resona.core.designsystem.ResonaListRow(
+                    stringResource(R.string.albums),
+                    icon = Icons.Default.Album, tile = app.resona.core.designsystem.ResonaTile.Orange,
+                    value = albumCount.toString(), onClick = onOpenAlbums,
+                )
+                if (onOpenArtists != null && artistCount > 0) app.resona.core.designsystem.ResonaListRow(
+                    stringResource(R.string.search_artists),
+                    icon = Icons.Default.Person, tile = app.resona.core.designsystem.ResonaTile.Purple,
+                    value = artistCount.toString(), onClick = onOpenArtists,
+                )
+                app.resona.core.designsystem.ResonaListRow(
+                    stringResource(R.string.smart_liked_songs),
+                    icon = Icons.Default.Favorite, tile = app.resona.core.designsystem.ResonaTile.Pink,
+                    value = favouriteCount.toString(), onClick = onOpenFavourites,
+                )
+                app.resona.core.designsystem.ResonaListRow(
+                    stringResource(R.string.smart_downloaded),
+                    icon = Icons.Default.DownloadDone, tile = app.resona.core.designsystem.ResonaTile.Green,
+                    value = offlineCount.toString(), onClick = onOpenOffline,
+                )
+            }
         }
 
         item {
@@ -5597,54 +5539,36 @@ private fun DownloadList(
 /** TV: the settings section currently shown; null shows every section (phones). */
 private val LocalSettingsFilter = androidx.compose.runtime.compositionLocalOf<String?> { null }
 
-/** A titled group of settings rows on a raised card, so the screen reads as sections not a list. */
+/** A titled group of settings rows: grouped inset list with icon tiles (shared phone/TV look). */
 @Composable
 private fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     // TV shows one section at a time, picked from the category list.
     LocalSettingsFilter.current?.let { if (it != title) return }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer),
-            content = content,
-        )
-    }
+    app.resona.core.designsystem.ResonaListGroup(header = title, content = content)
 }
 
-/** One tappable settings row: icon, title, optional supporting line, optional trailing control. */
+/** One settings row: icon tile, title, optional supporting line, value/chevron or trailing control. */
 @Composable
 private fun SettingsRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String? = null,
     onClick: (() -> Unit)? = null,
+    tile: app.resona.core.designsystem.ResonaTile = app.resona.core.designsystem.ResonaTile.Gray,
+    value: String? = null,
+    destructive: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    Row(
-        Modifier.fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            subtitle?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        trailing?.invoke()
-    }
+    app.resona.core.designsystem.ResonaListRow(
+        title = title,
+        subtitle = subtitle,
+        icon = icon,
+        tile = tile,
+        value = value,
+        onClick = onClick,
+        destructive = destructive,
+        trailing = trailing,
+    )
 }
 
 @Composable
@@ -5654,15 +5578,16 @@ private fun SettingsSwitchRow(
     subtitle: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    tile: app.resona.core.designsystem.ResonaTile = app.resona.core.designsystem.ResonaTile.Gray,
 ) {
+    // The whole row toggles; the switch only shows the state, so the remote has one stop per row.
     SettingsRow(
         icon = icon,
         title = title,
         subtitle = subtitle,
+        tile = tile,
         onClick = { onCheckedChange(!checked) },
-        trailing = {
-            ResonaSwitch(checked = checked, onCheckedChange = onCheckedChange)
-        },
+        trailing = { ResonaSwitch(checked = checked, onCheckedChange = null) },
     )
 }
 
@@ -5772,12 +5697,14 @@ private fun SettingsScreen(
         SettingsSection(stringResource(R.string.settings_group_account)) {
             SettingsRow(
                 icon = Icons.Default.Person,
+                tile = app.resona.core.designsystem.ResonaTile.Blue,
                 title = account.username,
                 subtitle = account.baseUrl,
             )
             if (!isTv && account.providerId != "localfolder") {
                 SettingsRow(
                     icon = Icons.Default.Tv,
+                    tile = app.resona.core.designsystem.ResonaTile.Teal,
                     title = stringResource(R.string.pair_phone_title),
                     subtitle = stringResource(R.string.pair_phone_help),
                     onClick = { showSignInTv = true },
@@ -5785,6 +5712,7 @@ private fun SettingsScreen(
             }
             SettingsRow(
                 icon = Icons.Default.Logout,
+                tile = app.resona.core.designsystem.ResonaTile.Gray,
                 title = stringResource(R.string.settings_sign_out),
                 onClick = onSignOut,
             )
@@ -5794,6 +5722,7 @@ private fun SettingsScreen(
             if (isServerAdmin && serverClient != null) {
                 SettingsRow(
                     icon = Icons.Default.LibraryAdd,
+                    tile = app.resona.core.designsystem.ResonaTile.Orange,
                     title = stringResource(R.string.admin_manage_library),
                     subtitle = stringResource(R.string.admin_manage_library_help),
                     onClick = { showManageLibrary = true },
@@ -5801,6 +5730,7 @@ private fun SettingsScreen(
             }
             SettingsRow(
                 icon = Icons.Default.Sync,
+                tile = app.resona.core.designsystem.ResonaTile.Teal,
                 title = stringResource(R.string.settings_sync_now),
                 subtitle = status,
                 onClick = {
@@ -5825,17 +5755,20 @@ private fun SettingsScreen(
             )
             SettingsRow(
                 icon = Icons.Default.History,
+                tile = app.resona.core.designsystem.ResonaTile.Blue,
                 title = stringResource(R.string.settings_history),
                 onClick = onOpenHistory,
             )
             SettingsRow(
                 icon = Icons.Default.Insights,
+                tile = app.resona.core.designsystem.ResonaTile.Purple,
                 title = stringResource(R.string.settings_listening_stats),
                 subtitle = stringResource(R.string.settings_listening_stats_help),
                 onClick = onOpenStats,
             )
             SettingsRow(
                 icon = Icons.Default.Download,
+                tile = app.resona.core.designsystem.ResonaTile.Green,
                 title = stringResource(R.string.settings_downloads),
                 subtitle = if (totalStorage > 0) {
                     stringResource(
@@ -5852,6 +5785,7 @@ private fun SettingsScreen(
         SettingsSection(stringResource(R.string.settings_group_playback)) {
             SettingsSwitchRow(
                 icon = Icons.Default.CloudOff,
+                tile = app.resona.core.designsystem.ResonaTile.Gray,
                 title = stringResource(R.string.settings_offline_mode),
                 subtitle = stringResource(R.string.settings_offline_mode_help),
                 checked = offlineMode,
@@ -5859,6 +5793,7 @@ private fun SettingsScreen(
             )
             SettingsSwitchRow(
                 icon = Icons.Default.Wifi,
+                tile = app.resona.core.designsystem.ResonaTile.Blue,
                 title = stringResource(R.string.wifi_only_transfers),
                 subtitle = stringResource(R.string.wifi_only_transfers_help),
                 checked = wifiOnly,
@@ -5869,18 +5804,21 @@ private fun SettingsScreen(
             )
             SettingsRow(
                 icon = Icons.Default.Tune,
+                tile = app.resona.core.designsystem.ResonaTile.Orange,
                 title = stringResource(R.string.settings_equalizer),
                 subtitle = stringResource(R.string.settings_equalizer_sub),
                 onClick = onOpenEqualizer,
             )
             SettingsRow(
                 icon = Icons.Default.Speed,
+                tile = app.resona.core.designsystem.ResonaTile.Teal,
                 title = stringResource(R.string.settings_playback_speed),
-                subtitle = "%.2f×".format(dependencies.appSettings.playbackSpeed),
+                value = "%.2f×".format(dependencies.appSettings.playbackSpeed),
                 onClick = { showSpeedSheet = true },
             )
             SettingsSwitchRow(
                 icon = Icons.Default.Bolt,
+                tile = app.resona.core.designsystem.ResonaTile.Purple,
                 title = stringResource(R.string.settings_preload),
                 subtitle = stringResource(R.string.settings_preload_sub),
                 checked = preloadUpcoming,
@@ -5891,6 +5829,7 @@ private fun SettingsScreen(
             )
             SettingsSwitchRow(
                 icon = Icons.Default.VolumeUp,
+                tile = app.resona.core.designsystem.ResonaTile.Pink,
                 title = stringResource(R.string.settings_normalize_volume),
                 subtitle = stringResource(R.string.settings_normalize_volume_sub),
                 checked = normalizeVolume,
@@ -5899,10 +5838,18 @@ private fun SettingsScreen(
                     dependencies.appSettings.normalizeVolume = it
                 },
             )
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(if (isTv) 18.dp else 0.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .padding(horizontal = if (isTv) 18.dp else 12.dp, vertical = 10.dp),
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+                    app.resona.core.designsystem.ResonaIconTile(
+                        Icons.Default.GraphicEq,
+                        app.resona.core.designsystem.ResonaTile.Green,
+                        size = if (isTv) 40.dp else 30.dp,
+                    )
+                    Column(Modifier.weight(1f).padding(horizontal = if (isTv) 18.dp else 12.dp)) {
                         Text(stringResource(R.string.settings_audio_fade), style = MaterialTheme.typography.bodyLarge)
                         Text(
                             stringResource(R.string.settings_audio_fade_sub),
@@ -5939,6 +5886,7 @@ private fun SettingsScreen(
         SettingsSection(stringResource(R.string.settings_group_privacy)) {
             SettingsSwitchRow(
                 icon = Icons.Default.History,
+                tile = app.resona.core.designsystem.ResonaTile.Blue,
                 title = stringResource(R.string.settings_record_history),
                 checked = historyEnabled,
                 onCheckedChange = {
@@ -5948,6 +5896,7 @@ private fun SettingsScreen(
             )
             SettingsSwitchRow(
                 icon = Icons.Default.Person,
+                tile = app.resona.core.designsystem.ResonaTile.Purple,
                 title = stringResource(R.string.settings_artist_images),
                 subtitle = stringResource(R.string.settings_artist_images_help),
                 checked = artistImages,
@@ -5958,6 +5907,7 @@ private fun SettingsScreen(
             )
             SettingsSwitchRow(
                 icon = Icons.Default.Language,
+                tile = app.resona.core.designsystem.ResonaTile.Teal,
                 title = stringResource(R.string.settings_online_lyrics),
                 subtitle = stringResource(R.string.settings_online_lyrics_help),
                 checked = onlineLyrics,
@@ -5968,17 +5918,20 @@ private fun SettingsScreen(
             )
             SettingsRow(
                 icon = Icons.Default.Delete,
+                tile = app.resona.core.designsystem.ResonaTile.Red,
                 title = stringResource(R.string.settings_clear_history),
                 onClick = { scope.launch { dependencies.libraryRepository.clearHistory() } },
             )
             SettingsRow(
                 icon = Icons.Default.Shield,
+                tile = app.resona.core.designsystem.ResonaTile.Green,
                 title = stringResource(R.string.privacy_policy),
                 subtitle = stringResource(R.string.settings_privacy),
                 onClick = { open(privacyUrl) },
             )
             SettingsRow(
                 icon = Icons.Default.Info,
+                tile = app.resona.core.designsystem.ResonaTile.Gray,
                 title = stringResource(R.string.open_source_licences),
                 onClick = { open(licencesUrl) },
             )
@@ -5987,12 +5940,14 @@ private fun SettingsScreen(
         SettingsSection(stringResource(R.string.settings_group_data)) {
             SettingsRow(
                 icon = Icons.Default.Upload,
+                tile = app.resona.core.designsystem.ResonaTile.Blue,
                 title = stringResource(R.string.settings_backup_export),
                 subtitle = backupStatus,
                 onClick = onExportBackup,
             )
             SettingsRow(
                 icon = Icons.Default.Download,
+                tile = app.resona.core.designsystem.ResonaTile.Green,
                 title = stringResource(R.string.settings_backup_import),
                 onClick = onImportBackup,
             )
@@ -6000,6 +5955,7 @@ private fun SettingsScreen(
                 icon = Icons.Default.DeleteForever,
                 title = stringResource(R.string.erase_all_data),
                 subtitle = stringResource(R.string.erase_all_confirm),
+                destructive = true,
                 onClick = { showEraseConfirm = true },
             )
         }
@@ -6011,39 +5967,61 @@ private fun SettingsScreen(
         // TV: categories on the left (moving focus over one shows it, like Android TV Settings),
         // the chosen section on the right.
         val groups = listOf(
-            Icons.Default.Person to stringResource(R.string.settings_group_account),
-            Icons.Default.LibraryMusic to stringResource(R.string.settings_group_library),
-            Icons.Default.Tune to stringResource(R.string.settings_group_playback),
-            Icons.Default.Lock to stringResource(R.string.settings_group_privacy),
-            Icons.Default.Storage to stringResource(R.string.settings_group_data),
+            Triple(Icons.Default.Person, app.resona.core.designsystem.ResonaTile.Blue, stringResource(R.string.settings_group_account)),
+            Triple(Icons.Default.LibraryMusic, app.resona.core.designsystem.ResonaTile.Orange, stringResource(R.string.settings_group_library)),
+            Triple(Icons.Default.Tune, app.resona.core.designsystem.ResonaTile.Green, stringResource(R.string.settings_group_playback)),
+            Triple(Icons.Default.Lock, app.resona.core.designsystem.ResonaTile.Purple, stringResource(R.string.settings_group_privacy)),
+            Triple(Icons.Default.Storage, app.resona.core.designsystem.ResonaTile.Gray, stringResource(R.string.settings_group_data)),
         )
         var selectedGroup by rememberSaveable { mutableStateOf(0) }
-        TvTwoPane(
-            leftWidth = 280.dp,
-            left = {
-                TvTitle(stringResource(R.string.tab_settings))
-                Spacer(Modifier.height(18.dp))
-                groups.forEachIndexed { index, (icon, label) ->
-                    val chosen = index == selectedGroup
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                            .background(if (chosen) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
-                            .onFocusChanged { if (it.isFocused) selectedGroup = index }
-                            .clickable { selectedGroup = index }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(icon, contentDescription = null, tint = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(label, Modifier.padding(start = 14.dp), style = MaterialTheme.typography.bodyLarge, fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal)
-                    }
-                }
-            },
-        ) {
+        var confirmExit by remember { mutableStateOf(false) }
+        val activity = androidx.activity.compose.LocalActivity.current
+        if (confirmExit) {
+            app.resona.tv.TvExitDialog(
+                onConfirm = {
+                    controller?.stop()
+                    activity?.finishAndRemoveTask()
+                },
+                onDismiss = { confirmExit = false },
+            )
+        }
+        Row(Modifier.fillMaxSize()) {
+            // Scrolls so Exit, the last row, is reachable on a 540dp-high screen; the inset keeps the
+            // focused row's lift from being clipped.
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
+                Modifier.width(340.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                androidx.compose.runtime.CompositionLocalProvider(LocalSettingsFilter provides groups[selectedGroup].second) {
+                app.resona.tv.TvPageTitle(stringResource(R.string.tab_settings), Modifier.padding(bottom = 10.dp))
+                groups.forEachIndexed { index, (icon, tile, label) ->
+                    // Moving focus over a category shows it, like Android TV / Apple TV settings.
+                    app.resona.tv.TvSideItem(
+                        icon = icon,
+                        tile = tile,
+                        label = label,
+                        selected = index == selectedGroup,
+                        onFocused = { selectedGroup = index },
+                        onClick = { selectedGroup = index },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
+                Spacer(Modifier.height(8.dp))
+                app.resona.tv.TvSideItem(
+                    icon = Icons.Default.PowerSettingsNew,
+                    tile = app.resona.core.designsystem.ResonaTile.Red,
+                    label = stringResource(R.string.tv_exit_app),
+                    destructive = true,
+                    showChevron = false,
+                    onClick = { confirmExit = true },
+                )
+            }
+            Spacer(Modifier.width(40.dp))
+            Column(
+                Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(top = 62.dp, bottom = 24.dp, end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(26.dp),
+            ) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalSettingsFilter provides groups[selectedGroup].third) {
                     body()
                 }
             }
@@ -6051,8 +6029,8 @@ private fun SettingsScreen(
     } else {
         Column(
             Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
             content = body,
         )
     }
@@ -6293,40 +6271,6 @@ private fun TvLayer(
             .focusGroup(),
     ) {
         Box(Modifier.fillMaxSize().focusRequester(requester).focusRestorer()) { content() }
-    }
-}
-
-/** TV: the mini player as a rail tile — cover with progress beneath, and play/pause under it. */
-@Composable
-private fun TvRailNowPlaying(
-    nowPlaying: NowPlaying,
-    playing: Boolean,
-    progress: Float,
-    onOpen: () -> Unit,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    Column(modifier.padding(bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier.size(56.dp)
-                .tvFocusFrame(focused, RoundedCornerShape(8.dp))
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(interactionSource = interaction, indication = null, onClick = onOpen),
-        ) {
-            Artwork(nowPlaying.title, Modifier.fillMaxSize(), url = nowPlaying.artworkUrl)
-        }
-        androidx.compose.material3.LinearProgressIndicator(
-            progress = { progress.coerceIn(0f, 1f) },
-            modifier = Modifier.width(56.dp).padding(top = 6.dp).height(3.dp).clip(CircleShape),
-        )
-        IconButton(onClick = onToggle) {
-            Icon(
-                if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = if (playing) stringResource(R.string.action_pause) else stringResource(R.string.action_play),
-            )
-        }
     }
 }
 

@@ -30,6 +30,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.shadow
 import app.resona.core.designsystem.ResonaArtwork
 
 /*
@@ -56,7 +60,7 @@ import app.resona.core.designsystem.ResonaArtwork
  */
 
 /** Overscan-safe margin recommended for TV layouts (5% of a 960x540dp screen). */
-internal val TvSafeArea = PaddingValues(horizontal = 48.dp, vertical = 27.dp)
+internal val TvSafeArea = PaddingValues(horizontal = 56.dp, vertical = 32.dp)
 
 /** Fixed left pane (identity + actions) beside a right pane that owns all scrolling. */
 @Composable
@@ -92,6 +96,7 @@ internal fun TvShelf(
                 title,
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.titleLarge,
+                fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
             )
             trailing?.invoke()
@@ -112,7 +117,8 @@ internal fun Modifier.tvFocusFrame(focused: Boolean, shape: androidx.compose.ui.
     val scale by animateFloatAsState(if (focused) 1.08f else 1f, label = "tv-focus-scale")
     return this
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .border(3.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, shape)
+        .then(if (focused) Modifier.shadow(16.dp, shape) else Modifier)
+        .border(4.dp, if (focused) Color.White else Color.Transparent, shape)
 }
 
 /** Artwork card for shelves and grids: square (or round, for artists) cover over 1–2 text lines. */
@@ -186,4 +192,27 @@ internal fun TvTitle(title: String, subtitle: String? = null) {
         Spacer(Modifier.height(4.dp))
         Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/**
+ * Where Down from the TV tab bar lands on the current page. A page marks its natural first control
+ * with [tvPageEntry] (Home: Resume); pages that don't fall back to the page's focus restorer.
+ */
+@androidx.compose.runtime.Stable
+internal class TvPageEntry {
+    val requester = androidx.compose.ui.focus.FocusRequester()
+    var attached by androidx.compose.runtime.mutableIntStateOf(0)
+}
+
+internal val LocalTvPageEntry = androidx.compose.runtime.staticCompositionLocalOf<TvPageEntry?> { null }
+
+/** Marks this control as the page's entry point for Down from the tab bar (TV only; no-op elsewhere). */
+@Composable
+internal fun Modifier.tvPageEntry(): Modifier {
+    val entry = LocalTvPageEntry.current ?: return this
+    androidx.compose.runtime.DisposableEffect(entry) {
+        entry.attached++
+        onDispose { entry.attached-- }
+    }
+    return this.focusRequester(entry.requester)
 }

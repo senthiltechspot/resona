@@ -50,7 +50,7 @@
 
     <string name="tab_home">முகப்பு</string>
     <string name="tab_search">தேடல்</string>
-    <string name="tab_library">பாடல் பட்டியல்கள்</string>
+    <string name="tab_library">நூலகம்</string>
     <string name="tab_settings">அமைப்புகள்</string>
 
     <string name="action_close">மூடு</string>
@@ -387,4 +387,29 @@
     <string name="pair_phone_unsupported">இந்தக் கணக்கு இந்த ஃபோனில் மட்டுமே இயங்கும், அதனால் டிவிக்கு மாற்ற முடியாது.</string>
     <string name="pair_phone_scan_unavailable">ஸ்கேனரைத் திறக்க முடியவில்லை. பட்டியலில் டிவியைத் தேர்ந்தெடுக்கவும் அல்லது அதன் முகவரியை உள்ளிடவும்.</string>
     <string name="pair_phone_not_signed_in">முதலில் இந்த ஃபோனில் உள்நுழைந்து, பிறகு டிவியின் குறியீட்டை மீண்டும் ஸ்கேன் செய்யவும்.</string>
+    <string name="tv_exit_app">Resona-விலிருந்து வெளியேறு</string>
+    <string name="tv_exit_title">Resona-விலிருந்து வெளியேறவா?</string>
+    <string name="tv_exit_body">வெளியேறினால் இசை நின்றுவிடும்.</string>
+    <string name="np_view_song">பாடல்</string>
+    <string name="np_view_video">வீடியோ</string>
+    <string name="np_view_lyrics">வரிகள்</string>
+    <string name="np_playing_from">இதிலிருந்து இயங்குகிறது</string>
+    <string name="np_this_device_tv">இந்த டிவி</string>
+    <string name="np_this_device_phone">இந்த ஃபோன்</string>
+    <string name="np_action_like">விருப்பம்</string>
+    <string name="np_action_liked">விரும்பியது</string>
+    <string name="np_action_add">பட்டியலில் சேர்</string>
+    <string name="np_action_sleep">உறக்கம்</string>
+    <string name="np_action_speed">வேகம்</string>
+    <string name="np_action_equalizer">ஈக்வலைசர்</string>
+    <string name="np_action_more">மேலும்</string>
+    <string name="np_no_video">இந்தப் பாடலுக்கு வீடியோ இல்லை</string>
+    <string name="home_continue">தொடர்ந்து கேளுங்கள்</string>
+    <string name="home_resume">தொடர்</string>
+    <string name="home_shuffle_all">கலக்கு</string>
+    <string name="home_open_album">ஆல்பத்தைத் திற</string>
+    <string name="home_see_all">அனைத்தும்</string>
+    <string name="library_history">வரலாறு</string>
+    <string name="library_sort_recent">சமீபத்தியவை</string>
+    <string name="search_press_ok">OK அழுத்தி, பேசவும் அல்லது தட்டச்சு செய்யவும்</string>
 </resources>

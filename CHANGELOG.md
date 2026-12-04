@@ -3,6 +3,29 @@
 All notable changes to Resona. Versions follow [semantic versioning](https://semver.org/);
 the server and the Android app share one version (`resonaVersion` in `gradle.properties`).
 
+## [Unreleased]
+
+### Changed
+- **Android TV: a remote-first redesign.** Tabs (Home, Search, Library, Settings) now run across the
+  top with the sound-bars mark and a Now Playing pill; Up from any page lands on the current tab and
+  Down returns to the page. Focus is always a white, lifted highlight and the current choice is mint,
+  so the two never look alike; text and controls are sized for the sofa.
+  - **Home** opens on a Continue listening card (Resume, Shuffle, Open album) with Resume focused.
+  - **Library** and **Settings** use a side list with coloured icons; moving over a Settings
+    category shows it. **Exit Resona** sits at the end of Settings, and Back on Home asks before
+    leaving.
+  - **Search** has one wide field ("Press OK, then speak or type") and filters with icons.
+  - **Now Playing** has a Song · Video · Lyrics switch, a large transport with play/pause focused,
+    and every action (Like, Add to list, Up next, Full screen, Sleep, Speed, Equalizer, More) as a
+    labelled button across the full width.
+- **Phone: a consistent refresh.** Now Playing gets the same Song · Video · Lyrics switch, a full-width
+  transport and a bottom row for output, Add, Sleep and Up next. Settings and Library use grouped
+  lists with coloured icon tiles; Search filters have icons.
+
+### Fixed
+- **Equalizer colours** now match the rest of the app (the app's dark green-black and mint, not a
+  separate blue-grey).
+
 ## [0.2.10]
 
 ### Added

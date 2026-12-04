@@ -26,14 +26,16 @@ import androidx.compose.ui.unit.dp
  * flat shape the look of being pressed out of, or carved into, the panel.
  */
 object Neu {
-    val Surface = Color(0xFF222630)
-    val Shadow = Color(0xFF12141A)
-    val Highlight = Color(0xFF313743)
-    val Groove = Color(0xFF14161D)
+    // Green-tinted like the rest of the app (ResonaTokens.Dark), one step above the page so the
+    // highlight and shadow both read; the old blue-grey slate clashed with every other screen.
+    val Surface = Color(0xFF181C1A)
+    val Shadow = Color(0xFF070908)
+    val Highlight = Color(0xFF262C29)
+    val Groove = Color(0xFF0F1211)
     val Accent = app.resona.core.designsystem.ResonaTokens.Dark.accent
     val AccentSoft = app.resona.core.designsystem.ResonaTokens.Dark.accentContainer
-    val TextBright = Color(0xFFE7ECF3)
-    val TextMuted = Color(0xFF7E8796)
+    val TextBright = app.resona.core.designsystem.ResonaTokens.Dark.text
+    val TextMuted = app.resona.core.designsystem.ResonaTokens.Dark.textMuted
 }
 
 private fun DrawScope.shadowedRoundRect(

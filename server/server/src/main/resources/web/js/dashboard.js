@@ -444,13 +444,45 @@
         j.state === 'done' && j.files.length ? R.el('div', 'muted job-detail ellipsis', j.files.join(', ')) : null,
       ]);
     };
+    // Rows are kept per job and only rebuilt when the job's state changes; while it runs, just the
+    // bar, percentage and detail line update, so the list doesn't flicker on every poll.
+    const rows = new Map();
+    const patchRow = (row, j) => {
+      const pct = j.progress == null ? null : Math.round(j.progress * 100);
+      const bar = row.querySelector('.bar');
+      if (bar) {
+        bar.classList.toggle('indeterminate', pct == null);
+        bar.firstChild.style.width = (pct == null ? 30 : pct) + '%';
+      }
+      const label = row.querySelector('.job-right > span');
+      if (label && j.state === 'running') label.textContent = pct == null ? 'Starting…' : pct + '%';
+      let detail = row.querySelector('.job-detail');
+      if (j.detail) {
+        if (!detail) { detail = R.el('div', 'muted job-detail ellipsis'); row.append(detail); }
+        detail.textContent = j.detail;
+      } else if (detail) detail.remove();
+    };
     let timer = null; let mounted = false;
     async function refresh() {
       const r = await R.get('/api/imports');
       if (!r.ok) return null;
       if (mounted && !document.body.contains(jobsBox)) return null; // left the page
-      R.clear(jobsBox);
-      r.data.jobs.forEach((j) => jobsBox.append(jobRow(j)));
+      const seen = new Set();
+      let prev = null;
+      r.data.jobs.forEach((j) => {
+        seen.add(j.id);
+        const known = rows.get(j.id);
+        let el;
+        if (known && known.state === j.state && (j.state === 'running' || j.state === 'queued')) { el = known.el; patchRow(el, j); }
+        else if (known && known.state === j.state) el = known.el;
+        else { el = jobRow(j); if (known) known.el.replaceWith(el); }
+        rows.set(j.id, { el, state: j.state });
+        // Keep the server's order without re-inserting rows that are already in place.
+        const want = prev ? prev.nextSibling : jobsBox.firstChild;
+        if (want !== el) jobsBox.insertBefore(el, want);
+        prev = el;
+      });
+      for (const [id, v] of rows) if (!seen.has(id)) { v.el.remove(); rows.delete(id); }
       clearTimeout(timer);
       if (r.data.jobs.some((j) => j.state === 'queued' || j.state === 'running')) timer = setTimeout(refresh, 1000);
       return r.data;
@@ -488,6 +520,36 @@
         R.el('div', 'btn-row', [turnOn]),
       ]));
     }
+
+    // Streaming copies: the audio-only and 720p versions of videos the server makes in the background.
+    const streamBox = R.el('div', 'uploads');
+    m.append(card('Streaming copies', null, [
+      R.el('p', 'muted', 'Videos also get a sound-only copy (for playing them as songs) and a 720p H.264 copy that starts at once on phones and TVs. Originals are never changed.', { style: { fontSize: '13px' } }),
+      streamBox,
+    ]));
+    let streamTimer = null;
+    async function streamStatus() {
+      if (!document.body.contains(streamBox)) return;
+      const r = await R.get('/api/streams');
+      if (!r.ok) return;
+      const st = r.data.status;
+      R.clear(streamBox);
+      if (!st.enabled) { streamBox.append(R.el('p', 'muted', 'Turned off on this server (RESONA_STREAM_OPTIMIZE).')); return; }
+      if (!st.videos) { streamBox.append(R.el('p', 'muted', 'No videos in the library.')); return; }
+      const line = (label, n) => R.el('div', 'upload-row', [
+        R.el('div', 'line', [R.el('span', null, label), R.el('span', n === st.videos ? 'status ok' : 'muted', n + ' of ' + st.videos)]),
+        R.el('div', 'bar thin', R.el('span', null, null, { style: { width: Math.round(100 * n / st.videos) + '%' } })),
+      ]);
+      streamBox.append(line('Sound only', st.audioReady), line('720p video', st.videoReady));
+      if (st.running && st.currentTitle) {
+        const pct = st.currentProgress == null ? null : Math.round(st.currentProgress * 100);
+        streamBox.append(R.el('div', 'muted job-detail ellipsis', 'Making ' + (st.currentKind === 'audio' ? 'sound-only' : '720p') + ' copy of “' + st.currentTitle + '”' + (pct == null ? '…' : ' · ' + pct + '%')));
+      }
+      streamBox.append(R.el('div', 'muted job-detail', R.fmtBytes(st.bytesOnDisk) + ' on disk' + (st.failed ? ' · ' + st.failed + ' couldn’t be made (see the server log)' : '')));
+      clearTimeout(streamTimer);
+      if (st.running) streamTimer = setTimeout(streamStatus, 3000);
+    }
+    streamStatus();
   }
 
   // --- users -----------------------------------------------------------------------------------

@@ -165,6 +165,8 @@ internal class LinkImports(private val api: ServerApi, private val tools: ToolMa
                 }
                 api.store.upsertTracks(tracks)
                 api.application.launch { api.enrich(tracks) }
+                // New videos get their light streaming copies (audio-only, 720p) in the background.
+                if (tracks.any { api.streamVariants.eligible(it) }) api.streamVariants.schedule(api.store.tracks())
                 job.files = files.map { it.name }
                 job.progress = 1.0
                 finish(job, "done", "Added ${tracks.size} " + if (tracks.size == 1) "item" else "items")
@@ -257,18 +259,31 @@ internal class LinkImports(private val api: ServerApi, private val tools: ToolMa
             cmd += if (kind == "audio") {
                 listOf("-f", "bestaudio/best", "-x", "--audio-format", "mp3", "--audio-quality", "0", "--embed-thumbnail", "--embed-metadata")
             } else {
-                listOf("-f", "bv*+ba/b", "--merge-output-format", "mp4", "--embed-thumbnail", "--embed-metadata")
+                // Prefer H.264 + AAC up to 1080p: plays (and seeks) instantly on every phone and TV.
+                // The site's "best" is often 4K AV1/VP9, three times the size and decoded in software.
+                listOf("-f", "bv*+ba/b", "-S", "vcodec:h264,res:1080,acodec:m4a", "--merge-output-format", "mp4", "--embed-thumbnail", "--embed-metadata")
             }
             // `--` ends option parsing so a crafted link can never act as a flag.
             cmd += listOf("-o", File(outDir, template).absolutePath, "--", raw)
             var produced: File? = null
             val tail = ArrayDeque<String>()
+            // A video is fetched as two files (picture, then sound) and then merged: count them so
+            // the bar runs once from 0 to 100 instead of twice, and never jumps back.
+            val parts = if (kind == "video") 2 else 1
+            var part = -1
             runTool(job, cmd, timeoutSeconds("RESONA_YTDLP_TIMEOUT_SECONDS", 1800)) { line ->
                 val m = YTDLP_PROGRESS.find(line)
+                if (line.startsWith("[download] Destination:")) part = minOf(part + 1, parts - 1)
                 if (m != null) {
                     val pct = m.groupValues[1].toDouble() / 100
-                    job.progress = (i + pct) / kinds.size
-                    job.detail = (if (kinds.size > 1) "${kind.replaceFirstChar { it.uppercase() }}: " else "") + line.removePrefix("[download]").trim()
+                    val within = (maxOf(part, 0) + pct) / parts
+                    // Leave the last 3% for merging and tagging.
+                    val overall = (i + within * 0.97) / kinds.size
+                    job.progress = maxOf(job.progress ?: 0.0, overall)
+                    job.detail = (if (kinds.size > 1) "${kind.replaceFirstChar { it.uppercase() }}: " else "") +
+                        (if (parts > 1) (if (part <= 0) "Video " else "Audio ") else "") + line.removePrefix("[download]").trim()
+                } else if (line.startsWith("[Merger]") || line.startsWith("[ExtractAudio]") || line.startsWith("[EmbedThumbnail]") || line.startsWith("[Metadata]")) {
+                    job.detail = "Finishing…"
                 } else {
                     val f = File(line.trim())
                     if (f.isAbsolute && f.isFile && f.canonicalPath.startsWith(outDir.canonicalPath)) produced = f

@@ -88,6 +88,7 @@ class ResonaApplication :
 
     override fun onCreate() {
         super.onCreate()
+        app.resona.playback.StreamChoice.load(dependencies.appSettings)
 
         // Open Room and touch the Keystore off the main thread now, so the Activity's first
         // suspend point finds them hot instead of paying ~300–500 ms of cold init on screen.

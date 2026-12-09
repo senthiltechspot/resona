@@ -22,6 +22,7 @@ import app.resona.server.shared.ThumbnailRecord
 import app.resona.server.shared.TrackKind
 import app.resona.server.sqlite.ServerStore
 import app.resona.server.sqlite.isIntegrityConstraint
+import app.resona.server.streaming.StreamVariants
 import app.resona.server.streaming.parseRangeHeader
 import io.ktor.http.ContentType
 import io.ktor.http.HeadersBuilder
@@ -123,6 +124,7 @@ class ServerApi(
             activity.record("library", "Library scanned ($trigger): ${tracks.size} song(s) in ${took / 1000.0}s", actor)
             log.info("library scanned ($trigger): ${tracks.size} track(s)")
             if (tracks.isNotEmpty()) application.launch { enrich(tracks) }
+            streamVariants.schedule(tracks)
             return tracks.size
         } catch (t: Throwable) {
             scanState = scanState.copy(running = false)
@@ -133,6 +135,9 @@ class ServerApi(
 
     /** yt-dlp, ffmpeg and aria2c: found on the system or installed from the dashboard. */
     val tools = app.resona.server.tools.ToolManager(config.dataDir)
+
+    /** Lighter audio-only and 720p copies of videos for streaming (`?variant=`), made with ffmpeg. */
+    val streamVariants = app.resona.server.streaming.StreamVariants(config.dataDir, { tools.path(app.resona.server.tools.ToolManager.Tool.FFMPEG) }, log, application)
 
     /** Background imports from links (direct files, yt-dlp sites, magnet links). */
     internal val linkImports by lazy { LinkImports(this, tools) }
@@ -504,6 +509,25 @@ class ServerApi(
         get("/api/tracks/stream") { call.streamTrack(isHead = false) }
         head("/api/tracks/stream") { call.streamTrack(isHead = true) }
 
+        // Which videos have lighter copies ready (`variant=audio|video` on the stream URL), and how
+        // the background work is going. Clients ask for `video` only for ids listed here, so a
+        // playing stream never switches files halfway through.
+        get("/api/streams") {
+            if (call.authenticated() == null) { call.respondJson(HttpStatusCode.Unauthorized, errorJson("Authentication required")); return@get }
+            val v = streamVariants
+            val st = withContext(Dispatchers.IO) { v.status() }
+            call.respondJson(HttpStatusCode.OK, jsonOf(
+                "audio" to JsonArray(v.readyIds(StreamVariants.Kind.AUDIO).map { JsonPrimitive(it) }),
+                "video" to JsonArray(v.readyIds(StreamVariants.Kind.VIDEO).map { JsonPrimitive(it) }),
+                "status" to jsonOf(
+                    "enabled" to st.enabled, "running" to st.running, "videos" to st.videos,
+                    "audioReady" to st.audioReady, "videoReady" to st.videoReady, "failed" to st.failed,
+                    "currentTitle" to st.currentTitle, "currentKind" to st.currentKind,
+                    "currentProgress" to st.currentProgress, "bytesOnDisk" to st.bytesOnDisk,
+                ),
+            ))
+        }
+
         // Subtitle files beside a local video (`Movie.srt`, `Movie.en.vtt`, …), served as WebVTT.
         get("/api/tracks/subtitles") {
             if (call.authenticated() == null) { call.respondJson(HttpStatusCode.Unauthorized, errorJson("Authentication required")); return@get }
@@ -531,21 +555,41 @@ class ServerApi(
         if (authenticatedForMedia() == null) { respondJson(HttpStatusCode.Unauthorized, errorJson("Authentication required")); return }
         val track = store.track(parameters.getAll("id")?.firstOrNull().orEmpty())
         if (track == null) { respondJson(HttpStatusCode.NotFound, errorJson("Track not found")); return }
-        val total = track.sizeBytes
+        // `variant=audio`: the sound of a video only (made now if needed, a second or two).
+        // `variant=video`: the 720p copy when it is ready; the original otherwise.
+        val variant = when (StreamVariants.Kind.of(parameters["variant"])) {
+            StreamVariants.Kind.AUDIO -> streamVariants.ensure(track, StreamVariants.Kind.AUDIO)?.let { StreamVariants.Kind.AUDIO to it }
+            StreamVariants.Kind.VIDEO -> streamVariants.ready(track, StreamVariants.Kind.VIDEO)?.let { StreamVariants.Kind.VIDEO to it }
+            null -> null
+        }
+        val total = variant?.second?.length() ?: track.sizeBytes
+        val mime = variant?.first?.mimeType ?: track.mimeType
         val range = parseRangeHeader(request.headers[HttpHeaders.Range], total)
         respond(object : OutgoingContent.WriteChannelContent() {
             override val contentType: ContentType =
-                track.mimeType?.let { runCatching { ContentType.parse(it) }.getOrNull() } ?: ContentType.Application.OctetStream
+                mime?.let { runCatching { ContentType.parse(it) }.getOrNull() } ?: ContentType.Application.OctetStream
             override val status: HttpStatusCode = if (range != null) HttpStatusCode.PartialContent else HttpStatusCode.OK
             override val contentLength: Long? = if (range != null) range.endInclusive - range.start + 1 else total
             override val headers = HeadersBuilder().apply {
                 set(HttpHeaders.AcceptRanges, "bytes")
+                set("X-Resona-Variant", variant?.first?.id ?: "original")
+                // The bytes behind one URL never change (copies are keyed by the source file), so
+                // the browser and Media3 may keep what they fetched.
+                set(HttpHeaders.CacheControl, "private, max-age=86400")
                 if (range != null) set(HttpHeaders.ContentRange, "bytes ${range.start}-${range.endInclusive}/$total")
             }.build()
             override suspend fun writeTo(channel: ByteWriteChannel) {
                 if (isHead) return
                 val length = if (range != null) range.endInclusive - range.start + 1 else total
-                scanner.openStream(track, range?.start)?.use { input -> streamBytes(input, length, channel) }
+                val input = if (variant != null) {
+                    withContext(Dispatchers.IO) {
+                        java.io.RandomAccessFile(variant.second, "r").let { raf ->
+                            raf.seek(range?.start ?: 0L)
+                            java.nio.channels.Channels.newInputStream(raf.channel)
+                        }
+                    }
+                } else scanner.openStream(track, range?.start)
+                input?.use { streamBytes(it, length, channel) }
             }
         })
     }
@@ -773,6 +817,7 @@ class ServerApi(
             }
             store.upsertTracks(tracks)
             application.launch { enrich(tracks) }
+            if (tracks.any { streamVariants.eligible(it) }) streamVariants.schedule(store.tracks())
             activity.record("library", "Uploaded “${target.name}”", uploader.username)
             call.respondJson(HttpStatusCode.OK, jsonOf("ok" to true, "file" to target.name, "trackCount" to tracks.size))
         }

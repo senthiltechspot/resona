@@ -16,6 +16,7 @@ import app.resona.core.model.TrackId
 import app.resona.core.provider.ArtworkProvider
 import app.resona.core.provider.MusicProvider
 import app.resona.core.provider.ProviderResult
+import kotlinx.coroutines.flow.first
 import java.util.UUID
 
 /** Key under which a media item carries the provider's own track id. */
@@ -81,21 +82,37 @@ class LibraryPlayback(
     suspend fun mediaItemsFor(
         rows: List<LibraryTrackRow>,
         allowNetwork: Boolean = true,
-    ): List<MediaItem> = rows.mapNotNull { row ->
+    ): List<MediaItem> {
+        val downloaded = if (rows.any { StreamChoice.isVideo(it.mimeType) }) {
+            repository.offlineRecordingIds().first().toSet()
+        } else emptySet()
+        return rows.mapNotNull { row -> mediaItem(row, allowNetwork, row.recordingId in downloaded) }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private suspend fun mediaItem(row: LibraryTrackRow, allowNetwork: Boolean, downloaded: Boolean): MediaItem? {
         val localUri = repository.completedLocalUri(row.recordingId)
-        val uri = localUri ?: if (allowNetwork) when (val result = provider.streamUri(TrackId(row.remoteId))) {
+        val isVideo = StreamChoice.isVideo(row.mimeType)
+        // A downloaded video plays its kept original (found in the cache by the plain key); others
+        // may stream lighter: only the sound in Music mode, or the server's 720p copy.
+        val uri = localUri ?: if (allowNetwork) {
+            val result = if (isVideo && !downloaded) provider.streamUri(TrackId(row.remoteId), StreamChoice.options(row.mimeType))
+                else provider.streamUri(TrackId(row.remoteId))
+            when (result) {
                 is ProviderResult.Success -> result.value
-                is ProviderResult.Failure -> return@mapNotNull null
-            } else null
-        MediaItem.Builder()
+                is ProviderResult.Failure -> return null
+            }
+        } else null
+        return MediaItem.Builder()
             .setMediaId(row.recordingId)
             .setUri(uri)
             .apply {
                 // A stable key so cached/preloaded bytes survive the per-request auth-salt rotation
-                // in the stream URL, and so an explicit download is found by playback too.
+                // in the stream URL, and so an explicit download is found by playback too. Lighter
+                // forms of a video get their own key.
                 if (localUri == null && uri?.startsWith("http", ignoreCase = true) == true) {
                     setCustomCacheKey(
-                        app.resona.core.player.download.ResonaDownloads.cacheKey(row.accountId, row.remoteId),
+                        StreamChoice.cacheKey(app.resona.core.player.download.ResonaDownloads.cacheKey(row.accountId, row.remoteId), uri),
                     )
                 }
             }
@@ -106,7 +123,7 @@ class LibraryPlayback(
                     .setArtist(row.artistName)
                     .setAlbumTitle(row.albumTitle)
                     .setArtworkUri(row.artworkUrl(provider)?.let(android.net.Uri::parse))
-                    .setExtras(providerExtras(row.remoteId))
+                    .setExtras(providerExtras(row.remoteId).apply { if (isVideo && !downloaded) putBoolean(StreamChoice.EXTRA_IS_VIDEO, true) })
                     .build(),
             )
             .build()

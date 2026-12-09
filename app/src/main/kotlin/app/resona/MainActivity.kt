@@ -90,6 +90,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.LibraryMusic
@@ -1542,9 +1543,10 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
     }
 
     suspend fun mediaItemFor(track: Track): MediaItem? {
+        val isVideo = app.resona.playback.StreamChoice.isVideo(track.mimeType)
         val uri = track.streamUri
             ?: dependencies.libraryRepository.completedLocalUri(track.recordingId.value)
-            ?: if (!offlineMode) (provider.streamUri(track.id) as? ProviderResult.Success)?.value else null
+            ?: if (!offlineMode) (provider.streamUri(track.id, app.resona.playback.StreamChoice.options(track.mimeType)) as? ProviderResult.Success)?.value else null
             ?: return null
         return MediaItem.Builder()
             .setMediaId(track.recordingId.value)
@@ -1556,7 +1558,9 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
                     .setArtist(track.artist.name)
                     .setAlbumTitle(track.album?.title)
                     .setArtworkUri(track.artworkUrl?.let(android.net.Uri::parse))
-                    .setExtras(app.resona.playback.providerExtras(track.providerTrackId))
+                    .setExtras(app.resona.playback.providerExtras(track.providerTrackId).apply {
+                        if (isVideo && track.streamUri == null) putBoolean(app.resona.playback.StreamChoice.EXTRA_IS_VIDEO, true)
+                    })
                     .build(),
             )
             .build()
@@ -2498,9 +2502,11 @@ private fun NowPlayingScreen(
     var positionMs by remember { mutableStateOf(0L) }
     var durationMs by remember { mutableStateOf(0L) }
     var buffering by remember { mutableStateOf(false) }
+    var bufferedMs by remember { mutableStateOf(0L) }
     var playbackFailed by remember { mutableStateOf(false) }
     // "Music" mode for videos: the video track is switched off in the player, so the file plays as
     // audio (less data and battery) and the screen shows the cover like any song.
+    val musicModeScope = rememberCoroutineScope()
     var musicMode by remember(controller) {
         mutableStateOf(app.resona.playback.VideoOutput.isMusicMode(controller))
     }
@@ -2509,6 +2515,12 @@ private fun NowPlayingScreen(
         controller.trackSelectionParameters = controller.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, on).build()
         musicMode = on
+        // Stream only the sound while a video plays as a song (a few MB instead of 100+), and the
+        // picture again when switching back; the server makes the sound-only copy on demand.
+        val deps = (tuningContext.applicationContext as ResonaApplication).dependencies
+        musicModeScope.launch {
+            app.resona.playback.StreamChoice.setVideosAsAudio(on, controller, deps.activeProvider())
+        }
     }
     LaunchedEffect(isPlaying) {
         while (true) {
@@ -2517,8 +2529,9 @@ private fun NowPlayingScreen(
             // Media3 reports playback suppression (buffering / seeking) as isPlaying == false while
             // the item is not actually paused — surface it so the user sees a spinner, not a pause.
             buffering = controller.playbackState == Player.STATE_BUFFERING
+            bufferedMs = controller.bufferedPosition.coerceAtLeast(0)
             playbackFailed = controller.playerError != null
-            kotlinx.coroutines.delay(500)
+            kotlinx.coroutines.delay(if (buffering) 250 else 500)
         }
     }
     var lyrics by remember { mutableStateOf<List<TimedLyricLine>?>(null) }
@@ -2654,6 +2667,7 @@ private fun NowPlayingScreen(
             positionMs = positionMs,
             durationMs = durationMs,
             onSeek = { controller.seekTo(it) },
+            bufferedMs = bufferedMs,
         )
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
@@ -2661,6 +2675,16 @@ private fun NowPlayingScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // While the stream loads, say so and how far ahead it has arrived, so a slow start reads
+            // as progress rather than a frozen player.
+            if (buffering && !playbackFailed) {
+                val ahead = (bufferedMs - positionMs).coerceAtLeast(0)
+                Text(
+                    if (ahead > 0) stringResource(R.string.now_playing_loading_ahead, formatTime(ahead)) else stringResource(R.string.now_playing_loading),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             // Remaining time (counting down), not the fixed duration — matches how most players
             // show it, so a listener can see "how much is left" at a glance.
             Text(
@@ -3054,6 +3078,7 @@ private fun SeekBar(
     durationMs: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    bufferedMs: Long = 0L,
 ) {
     val seekable = durationMs > 0
     var dragFraction by remember { mutableStateOf<Float?>(null) }
@@ -3107,6 +3132,15 @@ private fun SeekBar(
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f)),
         )
+        // How much of the song has arrived: a lighter bar ahead of the playhead.
+        val bufferedFraction = if (seekable) (bufferedMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+        if (bufferedFraction > fraction) {
+            Box(
+                Modifier.fillMaxWidth(bufferedFraction).height(4.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)),
+            )
+        }
         if (fraction > 0f) {
             Box(
                 Modifier.fillMaxWidth(fraction).height(4.dp)
@@ -5684,6 +5718,7 @@ private fun SettingsScreen(
     var normalizeVolume by remember { mutableStateOf(dependencies.appSettings.normalizeVolume) }
     var audioFade by remember { mutableStateOf(dependencies.appSettings.audioFadeSeconds) }
     var preloadUpcoming by remember { mutableStateOf(dependencies.appSettings.preloadUpcoming) }
+    var lightVideo by remember { mutableStateOf(dependencies.appSettings.lightVideoStreams) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     val controller = rememberMediaController()
     var onlineLyrics by remember { mutableStateOf(dependencies.appSettings.onlineLyrics) }
@@ -5891,6 +5926,17 @@ private fun SettingsScreen(
                 onCheckedChange = {
                     preloadUpcoming = it
                     dependencies.appSettings.preloadUpcoming = it
+                },
+            )
+            SettingsSwitchRow(
+                icon = Icons.Default.Movie,
+                tile = app.resona.core.designsystem.ResonaTile.Teal,
+                title = stringResource(R.string.settings_light_video),
+                subtitle = stringResource(R.string.settings_light_video_sub),
+                checked = lightVideo,
+                onCheckedChange = {
+                    lightVideo = it
+                    app.resona.playback.StreamChoice.setLightVideo(dependencies.appSettings, it)
                 },
             )
             SettingsSwitchRow(

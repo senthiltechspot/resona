@@ -31,6 +31,26 @@ class ServerStoreTest {
     )
 
     @Test
+    fun `everyday track reads skip the cover blob, trackWithCoverArt keeps it`() {
+        newStore().use { s ->
+            val cover = ByteArray(2_000_000) { 7 }
+            val plain = track("art")
+            s.replaceAll(listOf(ServerTrack(
+                id = plain.id, path = plain.path, kind = plain.kind, artistId = plain.artistId, artistName = plain.artistName,
+                albumId = plain.albumId, albumTitle = plain.albumTitle, title = plain.title, durationMs = plain.durationMs,
+                mimeType = plain.mimeType, sizeBytes = plain.sizeBytes, codec = plain.codec, year = plain.year,
+                addedAtMs = plain.addedAtMs, coverArt = cover, coverArtMime = "image/jpeg",
+            )))
+            val id = "track:local:/music/art.mp3"
+            val light = assertNotNull(s.track(id))
+            assertNull(light.coverArt, "streaming must not load the cover blob on every request")
+            assertEquals("image/jpeg", light.coverArtMime)
+            assertNull(s.tracks().single().coverArt)
+            assertEquals(cover.size, assertNotNull(s.trackWithCoverArt(id)).coverArt?.size)
+        }
+    }
+
+    @Test
     fun `replaceAll inserts tracks, artists, albums including albumTitle and webDavNodeId`() {
         newStore().use { s ->
             val webDav = ServerTrack(

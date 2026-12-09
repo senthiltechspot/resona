@@ -146,15 +146,20 @@ class ServerStore(dataDir: File) : AutoCloseable {
 
     // --- library -----------------------------------------------------------------------------------
 
-    fun tracks(): List<ServerTrack> = query("SELECT * FROM tracks ORDER BY title") { rowToTrack(it) }
+    // Everyday reads skip the embedded cover blob (up to a few MB per row): streaming asks for the
+    // track on every range request, and loading the blob each time starved memory under load.
+    fun tracks(): List<ServerTrack> = query("$TRACK_SELECT FROM tracks ORDER BY title") { rowToTrack(it) }
 
-    fun track(id: String): ServerTrack? = query("SELECT * FROM tracks WHERE id = ?", id) { rowToTrack(it) }.firstOrNull()
+    fun track(id: String): ServerTrack? = query("$TRACK_SELECT FROM tracks WHERE id = ?", id) { rowToTrack(it) }.firstOrNull()
+
+    /** [track] plus the cover art embedded in the file, for the few callers that need the bytes. */
+    fun trackWithCoverArt(id: String): ServerTrack? = query("SELECT * FROM tracks WHERE id = ?", id) { rowToTrack(it) }.firstOrNull()
 
     fun tracksForAlbum(albumId: String): List<ServerTrack> =
-        query("SELECT * FROM tracks WHERE album_id = ? ORDER BY title", albumId) { rowToTrack(it) }
+        query("$TRACK_SELECT FROM tracks WHERE album_id = ? ORDER BY title", albumId) { rowToTrack(it) }
 
     fun tracksForArtist(artistId: String): List<ServerTrack> =
-        query("SELECT * FROM tracks WHERE artist_id = ? ORDER BY album_id, title", artistId) { rowToTrack(it) }
+        query("$TRACK_SELECT FROM tracks WHERE artist_id = ? ORDER BY album_id, title", artistId) { rowToTrack(it) }
 
     /** Artwork for an album: the first track in it that carries a stored thumbnail. */
     fun albumThumbnail(albumId: String): ThumbnailRecord? =
@@ -646,6 +651,9 @@ class ServerStore(dataDir: File) : AutoCloseable {
     override fun close() = synchronized(dbLock) { conn.close() }
 
     private companion object {
+        /** Every track column except the cover blob, which reads as NULL. */
+        const val TRACK_SELECT = "SELECT id, path, kind, artist_id, artist_name, album_id, album_title, title, " +
+            "duration_ms, size_bytes, mime_type, codec, year, added_at_ms, NULL AS cover_art, cover_art_mime, web_dav_node_id"
         /** Track columns without the cover blob (NULL in its place), plus the artwork's size as a version. */
         const val LISTING = "SELECT t.id, t.path, t.kind, t.artist_id, t.artist_name, t.album_id, t.album_title, t.title, " +
             "t.duration_ms, t.size_bytes, t.mime_type, t.codec, t.year, t.added_at_ms, NULL AS cover_art, t.cover_art_mime, " +

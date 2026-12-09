@@ -63,6 +63,14 @@ class AppSettings(context: Context) : SettingsBackup.Preferences, PlaybackTuning
         set(value) { prefs.edit().putBoolean(KEY_ONLINE_LYRICS, value).apply() }
 
     /**
+     * Stream the server's light 720p copy of a video when it has one (starts at once, about a third
+     * of the data). Off streams the original file. On by default.
+     */
+    var lightVideoStreams: Boolean
+        get() = prefs.getBoolean(KEY_LIGHT_VIDEO, true)
+        set(value) { prefs.edit().putBoolean(KEY_LIGHT_VIDEO, value).apply() }
+
+    /**
      * Returns true if the current active network allows transfers.
      * When [wifiOnlyTransfers] is enabled, only unmetered networks are allowed.
      */
@@ -168,6 +176,7 @@ class AppSettings(context: Context) : SettingsBackup.Preferences, PlaybackTuning
         const val KEY_SONG_SORT_PREFIX = "song_sort_"
         const val KEY_ARTIST_IMAGES = "artist_images_online"
         const val KEY_ONLINE_LYRICS = "online_lyrics"
+        const val KEY_LIGHT_VIDEO = "light_video_streams"
         const val KEY_WIFI_ONLY = "wifi_only_transfers"
         const val KEY_OFFLINE_MODE = "offline_mode"
         const val KEY_QUEUE_INDEX = "last_queue_index"

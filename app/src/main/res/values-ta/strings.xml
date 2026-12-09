@@ -249,6 +249,10 @@
     <string name="settings_normalize_volume_sub">கோப்பில் ReplayGain தரவு இருக்கும்போது பாடல்களுக்கிடையே ஒலியளவைச் சமன் செய்யும்.</string>
     <string name="settings_preload">அடுத்த பாடல்களை முன்பதிவிறக்கு</string>
     <string name="settings_preload_sub">நல்ல இணைப்பில் அடுத்த சில பாடல்களை முன்கூட்டியே பதிவேற்றி உடனடியாகத் தொடங்கும். உங்கள் வைஃபை‑மட்டும் அமைப்பைப் பின்பற்றும்.</string>
+    <string name="settings_light_video">இலகு வீடியோ ஸ்ட்ரீமிங்</string>
+    <string name="settings_light_video_sub">சர்வரில் வீடியோவின் 720p நகல் இருந்தால் அதை இயக்கும்: உடனே தொடங்கும், மூன்றில் ஒரு பங்கு டேட்டா மட்டுமே. அணைத்தால் அசல் கோப்பு இயங்கும்.</string>
+    <string name="now_playing_loading">ஏற்றுகிறது…</string>
+    <string name="now_playing_loading_ahead">ஏற்றுகிறது · %1$s முன்னால்</string>
     <string name="settings_audio_fade">ஒலி மங்கல்</string>
     <string name="settings_audio_fade_value">%1$d வி</string>
     <string name="settings_audio_fade_off">அணை</string>

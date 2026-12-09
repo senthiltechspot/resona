@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
@@ -164,6 +165,7 @@ class ResonaServerClient(
         .build()
 
     companion object {
+        private const val LIGHT_VIDEO_TTL_MS = 60_000L
         /** Long side, in px, of the artwork the app asks the server for. */
         const val ART_SIZE = 720
         private val sharedTokens = ConcurrentHashMap<String, String>()
@@ -259,11 +261,33 @@ class ResonaServerClient(
         }.build()
     }
 
-    /** `http://host:port/api/tracks/stream?id=<id>&mt=<media token>` for Media3. */
-    suspend fun streamUrlAsync(trackId: String): String {
+    /**
+     * `http://host:port/api/tracks/stream?id=<id>&mt=<media token>` for Media3, plus
+     * `&variant=audio|video` for the server's lighter copies of a video (servers without them
+     * ignore it and send the original).
+     */
+    suspend fun streamUrlAsync(trackId: String, variant: String? = null): String {
         checkTransportAllowed()
         val tok = ensureMediaToken()
-        return buildUrl("/api/tracks/stream", listOf("id" to trackId, "mt" to tok)).toString()
+        val query = listOf("id" to trackId, "mt" to tok) + listOfNotNull(variant?.let { "variant" to it })
+        return buildUrl("/api/tracks/stream", query).toString()
+    }
+
+    @Volatile private var lightVideos: Pair<Long, Set<String>>? = null
+
+    /**
+     * Ids of videos whose 720p copy is ready (`/api/streams`), cached for a minute. Empty for servers
+     * that don't make copies. Copies only ever appear, so a stale answer just means the original.
+     */
+    suspend fun lightVideoIds(): Set<String> {
+        val now = System.currentTimeMillis()
+        lightVideos?.let { (at, ids) -> if (now - at < LIGHT_VIDEO_TTL_MS) return ids }
+        val ids = runCatching {
+            getObj("/api/streams")?.get("video")?.let { it as? JsonArray }
+                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.toSet()
+        }.getOrNull() ?: emptySet()
+        lightVideos = now to ids
+        return ids
     }
 
     fun streamUrl(trackId: String): String =

@@ -5,6 +5,30 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 
 ## [Unreleased]
 
+## [0.2.12]
+
+### Added
+- **Server: light streaming copies of videos.** After each scan, upload or link import the server
+  uses ffmpeg (at low priority, one at a time) to make two extra copies of every video in
+  `<data>/streams/`: its **sound only** (AAC, copied without re-encoding when it already is AAC or
+  MP3) and a **720p H.264** copy (~2.5 Mbit/s, starts at once). Ask for them with
+  `variant=audio|video` on `/api/tracks/stream`; `/api/streams` lists which are ready and how the
+  work is going, and the dashboard's Uploads & imports page shows it. Originals are never touched;
+  copies of changed or removed files are deleted. `RESONA_STREAM_OPTIMIZE=false` turns it off.
+- **Android: videos stream lighter.** Music mode (the Song view of a video) now streams only the
+  sound (a few MB instead of 100+), switching in place at the same position; Video plays the 720p
+  copy when the server has one ("Light video streaming" in Settings, on by default). Now Playing
+  shows how much has loaded ahead of the playhead, and "Loading…" while it waits.
+
+### Fixed
+- **Server: playback stuck loading.** Every stream request read the track's embedded cover art
+  (up to a few MB) from the database; under load SQLite reported "Out of memory" and the stream
+  failed, so players spun forever. Everyday reads no longer load the cover.
+- **Link imports pick H.264 up to 1080p** instead of the site's best (often 4K AV1/VP9, three times
+  the size and decoded in software on most phones and TVs).
+- **Import progress no longer flickers or jumps back.** A video download counts its picture and
+  sound parts as one bar; the dashboard updates rows in place, and the app keeps each row's bar.
+
 ## [0.2.11]
 
 ### Changed

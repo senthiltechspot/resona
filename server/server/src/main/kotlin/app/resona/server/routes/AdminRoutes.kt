@@ -95,7 +95,7 @@ internal class AdminRoutes(private val api: ServerApi) {
             val ids = requestedTrackIds(call)
             val targets = withContext(Dispatchers.IO) { api.store.libraryStatus() }
                 .filter { if (ids != null) it.trackId in ids else !it.hasArtwork }
-                .mapNotNull { api.store.track(it.trackId) }
+                .mapNotNull { api.store.trackWithCoverArt(it.trackId) }
             startJob(call, admin, JOB_ARTWORK, "Find missing artwork", targets.size) { job ->
                 for (track in targets) {
                     if (job.cancelRequested) return@startJob

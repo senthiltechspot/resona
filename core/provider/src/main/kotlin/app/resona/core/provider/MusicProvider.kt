@@ -71,6 +71,23 @@ interface MusicProvider {
     suspend fun tracks(albumId: String? = null, page: PageRequest = PageRequest()): ProviderResult<ProviderPage<Track>>
     suspend fun search(query: String, page: PageRequest = PageRequest()): ProviderResult<ProviderPage<Track>>
     suspend fun streamUri(trackId: TrackId): ProviderResult<String>
+
+    /**
+     * The stream as the listener wants it. Providers that can send a lighter form (only the sound of
+     * a video, a smaller video) honour [options]; the rest return [streamUri]. The bytes behind a
+     * returned URL never change, so it is safe to cache under a key that includes the URL's form.
+     */
+    suspend fun streamUri(trackId: TrackId, options: StreamOptions): ProviderResult<String> = streamUri(trackId)
 }
+
+/** How to stream one track. */
+data class StreamOptions(
+    /** The track is a video. */
+    val isVideo: Boolean,
+    /** Only the sound is wanted (a video played as a song). */
+    val audioOnly: Boolean = false,
+    /** Prefer a smaller, widely decodable copy of a video when the provider has one ready. */
+    val preferLightVideo: Boolean = true,
+)
 
 enum class ProviderConnection { Connected, Syncing, Offline, AuthenticationRequired }

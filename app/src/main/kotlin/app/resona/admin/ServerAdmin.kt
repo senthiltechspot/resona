@@ -238,7 +238,8 @@ private fun ImportCard(client: ResonaServerClient, onLibraryChanged: () -> Unit)
         error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         if (jobs.isNotEmpty()) {
             Text(stringResource(R.string.admin_imports_recent), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
-            jobs.take(8).forEach { job ->
+            // Keyed by job, so a new import or a poll never restarts the other rows' bars.
+            jobs.take(8).forEach { job -> androidx.compose.runtime.key(job.id) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(job.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
@@ -246,9 +247,15 @@ private fun ImportCard(client: ResonaServerClient, onLibraryChanged: () -> Unit)
                         Text(line, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
                             color = if (job.state == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         if (job.active) {
-                            val p = job.progress?.toFloat()
-                            if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-                            else LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+                            // Once a job has reported progress the bar stays determinate and only
+                            // moves forward, gliding between polls instead of jumping.
+                            var shown by remember { mutableStateOf<Float?>(null) }
+                            job.progress?.toFloat()?.let { p -> shown = maxOf(shown ?: 0f, p) }
+                            val target = shown
+                            if (target != null) {
+                                val animated by androidx.compose.animation.core.animateFloatAsState(target, label = "import")
+                                LinearProgressIndicator(progress = { animated }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                            } else LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
                         }
                     }
                     IconButton(onClick = {
@@ -257,7 +264,7 @@ private fun ImportCard(client: ResonaServerClient, onLibraryChanged: () -> Unit)
                         Icon(Icons.Default.Close, contentDescription = stringResource(if (job.active) R.string.action_cancel else R.string.admin_import_clear))
                     }
                 }
-            }
+            } }
         }
     }
 }

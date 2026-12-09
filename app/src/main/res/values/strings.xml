@@ -260,6 +260,10 @@
     <string name="settings_normalize_volume_sub">Even out loudness between tracks when the file provides ReplayGain data.</string>
     <string name="settings_preload">Preload next songs</string>
     <string name="settings_preload_sub">Buffers the next few tracks on a good connection so they start instantly. Follows your Wi‑Fi‑only setting.</string>
+    <string name="settings_light_video">Light video streaming</string>
+    <string name="settings_light_video_sub">Plays the server’s 720p copy of a video when it has one: starts at once and uses about a third of the data. Off plays the original file.</string>
+    <string name="now_playing_loading">Loading…</string>
+    <string name="now_playing_loading_ahead">Loading · %1$s ahead</string>
     <string name="settings_audio_fade">Audio fade</string>
     <string name="settings_audio_fade_value">%1$d s</string>
     <string name="settings_audio_fade_off">Off</string>

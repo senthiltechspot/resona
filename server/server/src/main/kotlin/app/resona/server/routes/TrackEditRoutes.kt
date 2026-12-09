@@ -129,7 +129,7 @@ internal class TrackEditRoutes(
 
         delete("/api/thumbnails") {
             val admin = call.requireAdmin() ?: return@delete
-            val track = api.store.track(call.trackIdParam())
+            val track = api.store.trackWithCoverArt(call.trackIdParam())
                 ?: run { call.respondJson(HttpStatusCode.NotFound, errorJson("Track not found")); return@delete }
             withContext(Dispatchers.IO) {
                 api.store.deleteThumbnail(track.id)

@@ -217,6 +217,22 @@ Choose **Audio (MP3)**, **Video (MP4)** or **Both** for site links. Imports run 
 loopback or private network addresses are refused. Only download content you have the right to
 use on your server.
 
+## Streaming videos
+
+Music videos are large (100–200 MB, sometimes 4K AV1 that phones decode in software). With ffmpeg
+available, the server makes two lighter copies of every video in `<data>/streams/` after each scan,
+upload or import, one at a time at low priority:
+
+- **sound only** (`/api/tracks/stream?id=…&variant=audio`): AAC in MP4, a few MB. The Android app
+  uses it when a video plays as a song (Music mode); made on demand if not ready yet.
+- **720p H.264** (`variant=video`): about 2.5 Mbit/s with the index first, so it starts at once on
+  any phone or TV. Served only once it is ready; until then the original is sent.
+
+`GET /api/streams` lists the ready ids and the progress (also shown under *Dashboard → Uploads &
+imports*). Copies are plain files served with byte ranges, so seeking and caching work as usual;
+originals are never changed. Expect roughly half the videos' size on disk. Turn it off with
+`RESONA_STREAM_OPTIMIZE=false`.
+
 ## Lyrics
 
 Lyrics load automatically: a sidecar `.lrc`/`.txt` next to the media file wins, otherwise the

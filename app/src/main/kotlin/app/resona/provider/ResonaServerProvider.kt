@@ -140,6 +140,21 @@ class ResonaServerProvider(
         failure(t)
     }
 
+    // Videos can stream lighter: only their sound when played as songs, or the server's 720p copy.
+    override suspend fun streamUri(trackId: TrackId, options: app.resona.core.provider.StreamOptions): ProviderResult<String> = try {
+        val variant = when {
+            !options.isVideo -> null
+            options.audioOnly -> "audio"
+            options.preferLightVideo && trackId.value in client.lightVideoIds() -> "video"
+            else -> null
+        }
+        ProviderResult.Success(client.streamUrlAsync(trackId.value, variant))
+    } catch (c: CancellationException) {
+        throw c
+    } catch (t: Throwable) {
+        failure(t)
+    }
+
     // --- lyrics ---------------------------------------------------------------------------------
 
     override suspend fun lyrics(trackId: TrackId, artist: String?, title: String?): ProviderResult<List<TimedLyricLine>> {

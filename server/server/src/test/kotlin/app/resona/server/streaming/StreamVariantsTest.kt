@@ -59,7 +59,29 @@ class StreamVariantsTest {
         assertEquals(video, variants.ready(track, StreamVariants.Kind.VIDEO))
         assertEquals(listOf(track.id), run { variants.schedule(listOf(track)); variants.readyIds(StreamVariants.Kind.VIDEO) })
 
-        // Songs never get copies.
+        // Songs only get the low-bandwidth copy.
         assertNull(variants.ensure(track("audio/mpeg"), StreamVariants.Kind.AUDIO))
+    }
+
+    @Test
+    fun `a lossless song gets a small copy for slow connections, kept across scans`() = runBlocking {
+        val ffmpeg = tool("ffmpeg") ?: return@runBlocking
+        val dir = createTempDirectory("stream-low").toFile()
+        val source = File(dir, "song.wav")
+        run(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=4:r=44100", "-ac", "2", source.absolutePath)
+        fun track(size: Long) = ServerTrack(
+            id = "track:local:${source.path}", path = source.absolutePath, kind = TrackKind.LOCAL,
+            artistId = "a", artistName = "A", albumId = null, albumTitle = null, title = "Song",
+            durationMs = 4000, mimeType = "audio/wav", sizeBytes = size, codec = null, year = null, addedAtMs = 0,
+        )
+        val song = track(source.length())
+        val variants = StreamVariants(File(dir, "data"), { ffmpeg }, ServerLog("test"), CoroutineScope(Dispatchers.IO))
+        val low = assertNotNull(variants.ensure(song, StreamVariants.Kind.LOW))
+        assertTrue(low.length() < source.length() / 5, "${low.length()} of ${source.length()}")
+        variants.schedule(listOf(song))
+        Thread.sleep(500)
+        assertTrue(low.isFile, "a scan keeps the copy while the song exists")
+        // Already about as small as the copy would be: send the file itself.
+        assertNull(variants.ensure(track(50_000), StreamVariants.Kind.LOW))
     }
 }

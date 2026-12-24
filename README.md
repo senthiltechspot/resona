@@ -37,7 +37,7 @@ The media folder is mounted **read-only** at `/media`; uploads and the database 
 
 The port is published on **127.0.0.1 only**, so other devices can't reach it yet. Put a reverse
 proxy with HTTPS in front (Caddy, nginx, Traefik), or on a trusted LAN change the port mapping in
-`docker-compose.yml` to `"8169:8169"`.
+`docker-compose.yml` to `"8169:8169"`, and add `"8169:8169/udp"` so the app finds the server at once.
 
 Prebuilt images are published for each release: `ghcr.io/senthiltechspot/resona:<version>`
 (Intel and ARM, e.g. Raspberry Pi). It includes ffmpeg, yt-dlp and aria2c; `:<version>-slim`

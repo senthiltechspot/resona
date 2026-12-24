@@ -140,12 +140,13 @@ class ResonaServerProvider(
         failure(t)
     }
 
-    // Videos can stream lighter: only their sound when played as songs, or the server's 720p copy.
+    // Lighter forms: a ~96 kbit/s copy of a song on a slow connection, and for videos only their
+    // sound when played as songs, or the server's 720p copy.
     override suspend fun streamUri(trackId: TrackId, options: app.resona.core.provider.StreamOptions): ProviderResult<String> = try {
         val variant = when {
-            !options.isVideo -> null
-            options.audioOnly -> "audio"
-            options.preferLightVideo && trackId.value in client.lightVideoIds() -> "video"
+            !options.isVideo -> if (options.lowBandwidth) "low" else null
+            options.audioOnly -> if (options.lowBandwidth) "low" else "audio"
+            (options.preferLightVideo || options.lowBandwidth) && trackId.value in client.lightVideoIds() -> "video"
             else -> null
         }
         ProviderResult.Success(client.streamUrlAsync(trackId.value, variant))

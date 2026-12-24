@@ -72,6 +72,12 @@ object ResonaDownloads {
         StandaloneDatabaseProvider(context.applicationContext),
     ).also { playbackCacheRef = it }
 
+    /** Whether every byte under [key] is on this device (downloaded, or cached while playing). */
+    fun isComplete(context: Context, key: String): Boolean = listOf(cache(context), playbackCache(context)).any { cache ->
+        val length = androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(key))
+        length > 0 && cache.isCached(key, 0, length)
+    }
+
     @Synchronized
     fun manager(context: Context): DownloadManager {
         managerRef?.let { return it }

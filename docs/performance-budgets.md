@@ -64,3 +64,8 @@ in-memory URL map to avoid repeated token generation. Artwork updates under an
 unchanged ID require cache eviction; these are bounded caches, not offline pins.
 PERF-5: Search starts with local matches and uses a cancellable effect for server
 refresh. Artist album-song pagination rejects cursor loops.
+
+Slow connections: the player starts after a short buffer and then loads 60 to 180 s ahead; the next song
+is prefetched only once the current one is loaded. After a stall the stream switches to the server's
+~96 kbit/s copy. Checked on an emulator through a 200 kbit/s proxy with a 320 kbit/s song: one pause of
+about 10 s, then playback stayed ahead (47 s loaded at 0:23).

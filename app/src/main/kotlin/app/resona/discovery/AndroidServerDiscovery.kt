@@ -36,7 +36,8 @@ import org.json.JSONObject
 
 /**
  * Finds music servers on the current network with mDNS (NsdManager) and the per-vendor UDP probes
- * declared on each provider descriptor (Jellyfin answers "who is JellyfinServer?" on 7359).
+ * declared on each provider descriptor (Jellyfin answers "who is JellyfinServer?" on 7359, Resona
+ * Server "who is ResonaServer?" on 8169), plus a sweep of the usual ports.
  *
  * Best-effort: multicast is flaky on many Android builds, so a run that finds nothing is normal and
  * the user can always type the address by hand.
@@ -114,18 +115,26 @@ class AndroidServerDiscovery(context: Context) : ServerDiscovery {
     private fun udp(hint: DiscoveryHint.UdpBroadcast): Flow<DiscoveredServer> = flow {
         val seen = HashSet<String>()
         DatagramSocket().use { socket ->
+            // Out through the Wi-Fi even when mobile data is the default route.
+            runCatching { lanNetwork()?.bindSocket(socket) }
             socket.broadcast = true
-            socket.soTimeout = 800
-            val targets = listOf("255.255.255.255") + subnetBroadcasts()
-            targets.forEach { addr ->
-                runCatching {
-                    socket.send(DatagramPacket(hint.probe, hint.probe.size, InetAddress.getByName(addr), hint.port))
-                }
+            socket.soTimeout = 400
+            fun ask(addr: String) = runCatching {
+                socket.send(DatagramPacket(hint.probe, hint.probe.size, InetAddress.getByName(addr), hint.port))
             }
+            val broadcasts = listOf("255.255.255.255") + subnetBroadcasts()
             val buf = ByteArray(4096)
-            val deadline = System.currentTimeMillis() + 4_000
-            while (System.currentTimeMillis() < deadline &&
+            val start = System.currentTimeMillis()
+            var round = 0
+            while (System.currentTimeMillis() - start < 8_000 &&
                 kotlinx.coroutines.currentCoroutineContext().isActive) {
+                // Wi-Fi drops broadcasts easily (and some access points never pass them on), so ask
+                // a few times, and once every address on the network directly.
+                if (round < 4 && System.currentTimeMillis() - start >= round * 1_500L) {
+                    broadcasts.forEach { ask(it) }
+                    if (round == 1) localSubnetPrefixes().forEach { prefix -> (1..254).forEach { ask("$prefix.$it") } }
+                    round++
+                }
                 val packet = DatagramPacket(buf, buf.size)
                 val body = runCatching { socket.receive(packet); String(packet.data, 0, packet.length) }.getOrNull() ?: continue
                 if (!body.contains(hint.replyContains)) continue
@@ -138,6 +147,11 @@ class AndroidServerDiscovery(context: Context) : ServerDiscovery {
     private fun parseUdpReply(body: String, from: String, hint: DiscoveryHint.UdpBroadcast): DiscoveredServer? {
         // Jellyfin/Emby reply: {"Address":"http://host:8096","Id":"...","Name":"..."}
         val json = runCatching { JSONObject(body) }.getOrNull()
+        // Resona Server reply: {"service":"resona-server","name":"...","port":8169}
+        if (json != null && json.optString("service") == "resona-server") {
+            val port = json.optInt("port", hint.port).takeIf { it in 1..65535 } ?: hint.port
+            return DiscoveredServer(ProviderId("resona_server"), json.optString("name").trim().take(80).ifBlank { from }, from, port)
+        }
         if (json != null && json.has("Address")) {
             val address = json.optString("Address")
             val url = address.toHttpUrlOrNull()
@@ -191,11 +205,15 @@ class AndroidServerDiscovery(context: Context) : ServerDiscovery {
         val socketFactory = net?.socketFactory ?: javax.net.SocketFactory.getDefault()
         val http = probeClient()
         val emitted = java.util.Collections.synchronizedSet(HashSet<String>())
-        // (host, port) tuples, interleaved by subnet and ordered by port likelihood.
+        // (host, port) tuples, interleaved by subnet: first the usual ports on every address, so a
+        // server on .200 isn't behind 200 hosts' worth of unlikely ports.
+        val (usual, others) = ports.partition { it in USUAL_PORTS }
         val work = buildList {
-            for (lastOctet in 1..254) {
-                for (prefix in prefixes) {
-                    for (port in ports) add("$prefix.$lastOctet" to port)
+            for (group in listOf(usual, others)) {
+                for (lastOctet in 1..254) {
+                    for (prefix in prefixes) {
+                        for (port in group) add("$prefix.$lastOctet" to port)
+                    }
                 }
             }
         }
@@ -213,7 +231,7 @@ class AndroidServerDiscovery(context: Context) : ServerDiscovery {
     }.buffer()
 
     private fun portOpen(factory: javax.net.SocketFactory, host: String, port: Int): Boolean = runCatching {
-        factory.createSocket().use { it.connect(InetSocketAddress(host, port), 180); true }
+        factory.createSocket().use { it.connect(InetSocketAddress(host, port), CONNECT_MS); true }
     }.getOrDefault(false)
 
     private fun classify(http: OkHttpClient, host: String, port: Int): DiscoveredServer? {
@@ -285,6 +303,14 @@ class AndroidServerDiscovery(context: Context) : ServerDiscovery {
             .distinct()
             .take(3)
     }.getOrDefault(emptyList())
+
+    private companion object {
+        /** Resona Server, Navidrome, Jellyfin. */
+        val USUAL_PORTS = setOf(8169, 4533, 8096)
+
+        /** A sleeping phone or Wi-Fi in power save can take a few hundred ms for the first packet. */
+        const val CONNECT_MS = 450
+    }
 
     /** Prefer a usable IPv4; fall back to a global IPv6, never a link-local one (unroutable in a URL). */
     private fun pickAddress(info: NsdServiceInfo): String? {

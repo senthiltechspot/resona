@@ -10,7 +10,8 @@ services:
     restart: unless-stopped
     ports:
       # Only this computer can connect. To reach Resona from other devices, put a reverse proxy
-      # with HTTPS (Caddy, nginx, Traefik) in front, or change this to "8169:8169" on a trusted LAN.
+      # with HTTPS (Caddy, nginx, Traefik) in front, or change this to "8169:8169" on a trusted LAN
+      # and add "8169:8169/udp" so the app finds this server at once.
       - "127.0.0.1:8169:8169"
     environment:
       RESONA_ADMIN_USER: ${RESONA_ADMIN_USER:-admin}

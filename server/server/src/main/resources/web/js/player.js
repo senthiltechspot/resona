@@ -46,8 +46,10 @@ const Player = (() => {
     const start = Math.max(0, Math.min(index || 0, s.list.length - 1));
     const first = opts && opts.shuffle ? Math.floor(Math.random() * s.list.length) : start;
     s.order = buildOrder(first);
-    s.pos = 0;
-    load(s.list[s.order[0]], true);
+    // Shuffled, the picked song leads the order; otherwise it keeps its place in the list, with the
+    // songs before it reachable through Previous and the queue.
+    s.pos = s.shuffle ? 0 : first;
+    load(s.list[s.order[s.pos]], true);
   }
   /** Loads one track without changing the queue context beyond it (used by the lyrics editor). */
   function cue(track, autoplay) {
@@ -76,6 +78,7 @@ const Player = (() => {
     };
     if (m.readyState >= 1) resume(); else m.addEventListener('loadedmetadata', resume, { once: true });
   }
+  function previous() { return s.order.slice(0, s.pos).map((i) => s.list[i]); }
   function upcoming() { return s.order.slice(s.pos + 1).map((i) => s.list[i]); }
   function jumpTo(offset) {
     const p = s.pos + offset;
@@ -83,32 +86,102 @@ const Player = (() => {
     s.pos = p;
     load(s.list[s.order[p]], true);
   }
-  function removeUpcoming(offset) {
+  /** Takes a song out of the queue, before (negative offset) or after the current one. */
+  function removeAt(offset) {
     const p = s.pos + offset;
-    if (p <= s.pos || p >= s.order.length) return;
+    if (offset === 0 || p < 0 || p >= s.order.length) return;
     s.order.splice(p, 1);
+    if (p < s.pos) s.pos--;
     emit('queue');
+  }
+
+  // --- slow and broken connections ---------------------------------------------------------------
+  // On a slow connection songs stream as a ~96 kbit/s copy and videos as the 720p one. Slow means the
+  // browser says so (or data saver is on), or playback stalled here within the last few minutes.
+  const STALL_MS = 6000;
+  const SLOW_FOR_MS = 5 * 60 * 1000;
+  const MAX_RETRIES = 6;
+  let slowUntil = 0;
+  let stallTimer = null;
+  let retryTimer = null;
+  let retries = 0;
+  const net = navigator.connection || {};
+  // '3g' also covers fast links that are only far away (high delay), so it needs a low speed as well.
+  const slowConnection = () => Date.now() < slowUntil || !!net.saveData || /^(slow-)?2g$/.test(net.effectiveType || '') ||
+    (net.effectiveType === '3g' && net.downlink < 1);
+  /** The form of [track] to stream now; `sound` when a video plays through <audio>. */
+  function variantFor(track, sound) {
+    if (!R.isVideo(track)) return slowConnection() ? 'low' : '';
+    if (sound) return slowConnection() ? 'low' : 'audio';
+    return R.hasLightVideo(track) && (slowConnection() || window.matchMedia('(max-width: 900px)').matches) ? 'video' : '';
+  }
+  function srcFor(track, sound) {
+    s.variant = variantFor(track, sound);
+    return R.streamUrl(track, s.variant);
+  }
+  function clearTrouble() { clearTimeout(stallTimer); clearTimeout(retryTimer); stallTimer = retryTimer = null; }
+  /** Opens the current track again where it was: a fresh media token, and a lighter form if it's slow. */
+  function reopen(at, play) {
+    const t = s.current;
+    if (!t) return;
+    const m = media();
+    m.src = srcFor(t, s.viaAudio);
+    const go = () => {
+      if (s.current !== t || m !== media()) return;
+      if (at > 0) { try { m.currentTime = at; } catch (e) { /* not seekable yet */ } }
+    };
+    if (m.readyState >= 1) go(); else m.addEventListener('loadedmetadata', go, { once: true });
+    if (play) m.play().catch(() => {});
+  }
+  function onStalled(m) {
+    clearTimeout(stallTimer);
+    if (m !== media() || m.paused) return;
+    stallTimer = setTimeout(() => {
+      if (m !== media() || m.paused || m.readyState >= 3 || !s.current) return;
+      const before = s.variant;
+      slowUntil = Date.now() + SLOW_FOR_MS;
+      if (variantFor(s.current, s.viaAudio) !== before) reopen(m.currentTime || 0, true);
+    }, STALL_MS);
+  }
+  /** The network dropped, or the link's token is no longer valid: try again instead of giving up. */
+  function onMediaError(m) {
+    if (m !== media() || !s.current || !m.getAttribute('src')) return;
+    const t = s.current;
+    if (retries >= MAX_RETRIES) { R.toast('Couldn’t play “' + t.title + '”', true); return; }
+    const at = m.currentTime || s.lastAt || 0;
+    const wait = retries === 0 ? 0 : Math.min(15000, 1000 * 2 ** (retries - 1));
+    retries++;
+    clearTimeout(retryTimer);
+    const again = async () => {
+      if (s.current !== t || m !== media()) return;
+      if (navigator.onLine === false) { window.addEventListener('online', again, { once: true }); return; }
+      await R.refreshMediaToken();
+      if (s.current === t && m === media()) reopen(at, s.wantsPlay);
+    };
+    retryTimer = setTimeout(again, wait);
   }
 
   function load(track, autoplay) {
     if (!track) return;
+    clearTrouble();
+    retries = 0; s.lastAt = 0; s.wantsPlay = !!autoplay;
     s.current = track;
     audio.pause(); video.pause();
     if (R.isVideo(track) && document.visibilityState === 'hidden') {
       // Started while the screen is off (the queue moved on): sound only, picture when visible.
       s.viaAudio = true;
-      video.src = R.streamUrl(track);
-      audio.src = R.streamUrl(track);
+      video.src = srcFor(track, false);
+      audio.src = srcFor(track, true);
       if (autoplay) audio.play().catch(() => {});
     } else if (R.isVideo(track)) {
       s.viaAudio = false;
       audio.removeAttribute('src'); audio.load();
-      video.src = R.streamUrl(track);
+      video.src = srcFor(track, false);
       if (autoplay) video.play().catch(() => {});
     } else {
       s.viaAudio = false;
       video.removeAttribute('src'); video.load();
-      audio.src = R.streamUrl(track);
+      audio.src = srcFor(track, false);
       if (autoplay) audio.play().catch(() => {});
     }
     renderBar();
@@ -135,6 +208,7 @@ const Player = (() => {
       return;
     }
     media().pause();
+    emit('stopped'); // the queue ran out; a finished <audio> fires no 'pause' of its own
   }
   function prev() {
     if (!s.order.length) return;
@@ -154,7 +228,7 @@ const Player = (() => {
     if (s.list.length) {
       const cur = s.order[s.pos];
       s.order = buildOrder(cur);
-      s.pos = 0;
+      s.pos = s.shuffle ? 0 : Math.max(0, s.order.indexOf(cur));
     }
     $('shuffleBtn').classList.toggle('on', s.shuffle);
     $('shuffleBtn').setAttribute('aria-pressed', String(s.shuffle));
@@ -347,14 +421,23 @@ const Player = (() => {
     const draw = () => {
       R.clear(body);
       const t = s.current;
-      body.append(R.el('h2', null, 'Now playing'));
+      const before = previous();
+      if (before.length) {
+        body.append(R.el('h2', null, 'Previous'));
+        body.append(R.el('div', 'queue-list queue-previous', before.map((x, i) => queueRow(x, i - before.length, false))));
+      }
+      const nowTitle = R.el('h2', 'queue-now', 'Now playing');
+      body.append(nowTitle);
       body.append(R.el('div', 'queue-list', [queueRow(t, 0, true)]));
       const up = upcoming();
       body.append(R.el('h2', null, 'Next up', { style: { marginTop: '16px' } }));
       if (!up.length) body.append(R.el('p', 'muted', 'Nothing queued after this song.'));
       body.append(R.el('div', 'queue-list', up.map((x, i) => queueRow(x, i + 1, false))));
+      return before.length ? nowTitle : null;
     };
-    draw();
+    // Open at the current song; the ones before it are a scroll up.
+    const now = draw();
+    if (now) requestAnimationFrame(() => now.scrollIntoView({ block: 'start' }));
     npCleanup.push(on('queue', draw));
   }
   function queueRow(t, offset, isCurrent) {
@@ -363,9 +446,12 @@ const Player = (() => {
       R.el('div', 'ellipsis', [R.el('div', 'q-title ellipsis', t.title), R.el('div', 'q-sub ellipsis', t.artistName)]),
       R.el('span', 'spacer'),
       R.el('span', 'muted tabular', R.fmtTime(t.durationMs)),
-      isCurrent ? null : R.iconButton('close', 'Remove from queue', (e) => { e.stopPropagation(); removeUpcoming(offset); }),
+      isCurrent ? null : R.iconButton('close', 'Remove from queue', (e) => { e.stopPropagation(); removeAt(offset); }),
     ], { tabindex: '0' });
-    if (!isCurrent) row.addEventListener('click', () => jumpTo(offset));
+    if (!isCurrent) {
+      row.addEventListener('click', () => jumpTo(offset));
+      row.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === row) jumpTo(offset); });
+    }
     return row;
   }
   function renderLyricsPane(body) {
@@ -457,8 +543,13 @@ const Player = (() => {
       m.addEventListener('loadedmetadata', onTime);
       m.addEventListener('play', updatePlayButton);
       m.addEventListener('pause', updatePlayButton);
-      m.addEventListener('ended', () => { if (s.autoAdvance && !s.autoAdvance()) { updatePlayButton(); emit('ended'); return; } next(true); });
-      m.addEventListener('error', () => { if (s.current && m.getAttribute('src')) R.toast('Couldn’t play “' + s.current.title + '”', true); });
+      m.addEventListener('ended', () => { if (s.autoAdvance && !s.autoAdvance()) { updatePlayButton(); emit('ended'); emit('stopped'); return; } next(true); });
+      m.addEventListener('error', () => onMediaError(m));
+      m.addEventListener('waiting', () => onStalled(m));
+      m.addEventListener('playing', () => { clearTimeout(stallTimer); });
+      m.addEventListener('play', () => { if (m === media()) s.wantsPlay = true; });
+      m.addEventListener('pause', () => { if (m === media() && !m.error && !m.ended) s.wantsPlay = false; });
+      m.addEventListener('timeupdate', () => { if (m === media() && m.currentTime > 0) { s.lastAt = m.currentTime; if (!m.paused) retries = 0; } });
     }
     wireBackgroundPlayback();
     if ('mediaSession' in navigator) {
@@ -483,7 +574,7 @@ const Player = (() => {
     s.viaAudio = toAudio;
     s.handingOff = true;
     from.pause();
-    if (toAudio) audio.src = R.streamUrl(t);
+    if (toAudio) audio.src = srcFor(t, true);
     to.playbackRate = from.playbackRate || 1;
     const go = () => {
       try { to.currentTime = at; } catch (e) { /* not seekable yet */ }
@@ -546,6 +637,6 @@ const Player = (() => {
     queueState, resumeAt,
     wire, playList, cue, toggle, next, prev, seekTo, current, isPlaying, positionMs, durationMs,
     on, parseLrc, activeLine, setLyrics, lyrics: () => s.lyrics, renderNowPlaying, leaveNowPlaying, media,
-    upcoming, jumpTo, switchTo, showVideo, justSwitched: () => Date.now() - (s.switchedAt || 0) < 4000, setAutoAdvance: (fn) => { s.autoAdvance = fn; },
+    upcoming, previous, jumpTo, switchTo, showVideo, justSwitched: () => Date.now() - (s.switchedAt || 0) < 4000, setAutoAdvance: (fn) => { s.autoAdvance = fn; },
   };
 })();

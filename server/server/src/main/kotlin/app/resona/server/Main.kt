@@ -192,8 +192,13 @@ class ServerApp(val config: ServerConfig) {
         // is stopped, so the process stays up (engine threads are daemons).
         server.start(wait = false)
         log.info("listening on http://${config.host}:${config.port} (data: ${config.dataDir})")
+        val discovery = app.resona.server.net.LanDiscovery(config.host, config.port, log).also { it.start() }
         listener?.onListening()
-        kotlinx.coroutines.awaitCancellation()
+        try {
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            discovery.close()
+        }
     }
 
     /** A one-time recovery code for a forgotten username or password (desktop tray). */

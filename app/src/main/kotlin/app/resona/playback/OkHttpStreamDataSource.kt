@@ -27,11 +27,15 @@ import java.util.concurrent.TimeUnit
  * - per-account [HttpOptions] (`allowInsecureTls` and custom proxy headers scoped to the host),
  * - WebDAV `https://user:pass@host/...` userinfo converted to `Authorization: Basic` on-host only
  *   (Android's `HttpURLConnection` ignores URL userinfo),
- * - SEC-5 credential stripping across cross-host redirects.
+ * - SEC-5 credential stripping across cross-host redirects,
+ * - a current media token on every request ([app.resona.server.MediaTokenInterceptor]).
+ *
+ * Clients are kept per server by the [Factory], so tracks, seeks and retries reuse open connections
+ * (a new TLS handshake for each is slow on mobile data).
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class OkHttpStreamDataSource(
-    private val lanHttp: LanHttp,
+class OkHttpStreamDataSource private constructor(
+    private val clients: Factory,
     private val accountManager: AccountManager,
 ) : BaseDataSource(/* isNetwork = */ true) {
 
@@ -39,7 +43,45 @@ class OkHttpStreamDataSource(
         private val lanHttp: LanHttp,
         private val accountManager: AccountManager,
     ) : DataSource.Factory {
-        override fun createDataSource(): DataSource = OkHttpStreamDataSource(lanHttp, accountManager)
+        private data class Key(val base: OkHttpClient, val options: HttpOptions)
+
+        private val baseClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+        private val tokens = app.resona.server.MediaTokenInterceptor { accountManager.serverClient() }
+        private val built = java.util.concurrent.ConcurrentHashMap<Key, OkHttpClient>()
+
+        override fun createDataSource(): DataSource = OkHttpStreamDataSource(this, accountManager)
+
+        internal fun clientFor(host: String, options: HttpOptions): OkHttpClient {
+            val base = lanHttp.forHost(host) ?: baseClient
+            return built.computeIfAbsent(Key(base, options)) {
+                base.newBuilder()
+                    // A song streams for as long as it plays: only a stalled read may time out.
+                    .callTimeout(0, TimeUnit.SECONDS)
+                    .addInterceptor(tokens)
+                    .addNetworkInterceptor(stripCredentialsOffHost(host))
+                    .applyHttpOptions(options)
+                    .build()
+            }
+        }
+
+        private fun stripCredentialsOffHost(targetHost: String) = okhttp3.Interceptor { chain ->
+            val req = chain.request()
+            if (req.url.host.equals(targetHost, ignoreCase = true)) {
+                chain.proceed(req)
+            } else {
+                val sanitized = req.url.newBuilder()
+                CREDENTIAL_PARAMS.forEach(sanitized::removeAllQueryParameters)
+                chain.proceed(req.newBuilder().url(sanitized.build()).removeHeader("Authorization").build())
+            }
+        }
+    }
+
+    private companion object {
+        val CREDENTIAL_PARAMS = listOf("u", "t", "s", "p", "ApiKey", "api_key", "token", "mt")
     }
 
     private var dataSpec: DataSpec? = null
@@ -47,12 +89,6 @@ class OkHttpStreamDataSource(
     private var stream: InputStream? = null
     private var opened = false
     private var bytesRemaining: Long = C.LENGTH_UNSET.toLong()
-
-    private val baseClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
 
     override fun open(dataSpec: DataSpec): Long {
         this.dataSpec = dataSpec
@@ -79,24 +115,6 @@ class OkHttpStreamDataSource(
             parsed
         }
 
-        val stripCredentialsOffHost = okhttp3.Interceptor { chain ->
-            val req = chain.request()
-            if (req.url.host.equals(targetHost, ignoreCase = true)) {
-                chain.proceed(req)
-            } else {
-                val sanitized = req.url.newBuilder()
-                    .removeAllQueryParameters("u")
-                    .removeAllQueryParameters("t")
-                    .removeAllQueryParameters("s")
-                    .removeAllQueryParameters("p")
-                    .removeAllQueryParameters("ApiKey")
-                    .removeAllQueryParameters("api_key")
-                    .removeAllQueryParameters("token")
-                    .build()
-                chain.proceed(req.newBuilder().url(sanitized).removeHeader("Authorization").build())
-            }
-        }
-
         val options = if (sameAccountHost && account != null) {
             HttpOptions(
                 host = targetHost,
@@ -107,10 +125,7 @@ class OkHttpStreamDataSource(
             HttpOptions(host = targetHost)
         }
 
-        val client = (lanHttp.forHost(targetHost)?.newBuilder() ?: baseClient.newBuilder())
-            .addNetworkInterceptor(stripCredentialsOffHost)
-            .applyHttpOptions(options)
-            .build()
+        val client = clients.clientFor(targetHost, options)
 
         val reqBuilder = Request.Builder().url(cleanUrl)
         if (user.isNotEmpty() || pass.isNotEmpty()) {
@@ -186,7 +201,16 @@ class OkHttpStreamDataSource(
         return read
     }
 
-    override fun getUri(): Uri? = response?.request?.url?.toString()?.let(Uri::parse) ?: dataSpec?.uri
+    /**
+     * The address the bytes came from. A media token swapped in on the way isn't a redirect: the
+     * player's cache would remember such a "redirect" and keep the URL with its token on disk.
+     */
+    override fun getUri(): Uri? {
+        val asked = dataSpec?.uri ?: return null
+        val final = response?.request?.url ?: return asked
+        val from = asked.toString().toHttpUrlOrNull()
+        return if (from != null && from.host == final.host && from.encodedPath == final.encodedPath) asked else Uri.parse(final.toString())
+    }
 
     override fun getResponseHeaders(): Map<String, List<String>> =
         response?.headers?.toMultimap() ?: emptyMap()

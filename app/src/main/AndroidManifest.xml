@@ -9,6 +9,9 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Local-network server discovery (mDNS multicast); no location data is accessed. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Updating Resona from its GitHub releases; Android asks the user to allow it first. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!-- Runs on phones and Android/Google TV: neither a touchscreen nor leanback is required. -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -62,6 +65,8 @@
                 <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
             </intent-filter>
         </service>
+
+        <receiver android:name="app.resona.update.UpdateResultReceiver" android:exported="false" />
 
         <!-- Downloads run in their own foreground service; Media3 starts and stops it (ADR-002). -->
         <service

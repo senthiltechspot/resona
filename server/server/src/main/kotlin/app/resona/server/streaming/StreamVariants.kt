@@ -24,7 +24,10 @@ import java.util.concurrent.TimeUnit
  * - **video**: H.264/AAC at most 1280×720, ~2.5 Mbit/s, moov first ("faststart"). Starts at once
  *   on any phone or TV, including sources in AV1/VP9 or 4K that phones can only decode in software.
  *
- * Both are plain files served with byte ranges, so seeking, caching and every client work as with
+ * - **low**: ~96 kbit/s AAC of any song or video's sound, for slow connections (a 30 MB FLAC becomes
+ *   ~3 MB). Made only when a player asks for it; files already near that size are sent as they are.
+ *
+ * All are plain files served with byte ranges, so seeking, caching and every client work as with
  * the original. The originals are never touched. A copy is keyed by the track id plus the source
  * file's size and modification time, so editing or replacing a file makes a fresh copy.
  *
@@ -40,6 +43,7 @@ class StreamVariants(
     enum class Kind(val id: String, val fileName: String, val mimeType: String) {
         AUDIO("audio", "audio.m4a", "audio/mp4"),
         VIDEO("video", "video-720p.mp4", "video/mp4"),
+        LOW("low", "audio-low.m4a", "audio/mp4"),
         ;
 
         companion object { fun of(id: String?) = entries.firstOrNull { it.id == id?.lowercase() } }
@@ -73,20 +77,27 @@ class StreamVariants(
     @Volatile private var currentKind: Kind? = null
     @Volatile private var currentProgress: Double? = null
 
-    /** A local video file: the only tracks that get lighter copies. */
+    /** Whether [track] can have a [kind] copy: any local file for LOW (unless already small), else videos. */
+    private fun canMake(track: ServerTrack, kind: Kind): Boolean = when (kind) {
+        Kind.LOW -> track.kind == TrackKind.LOCAL && track.durationMs > 0 && File(track.path).isFile &&
+            track.sizeBytes * 8 / track.durationMs > LOW_WORTH_KBPS // bits per ms = kbit/s
+        else -> eligible(track)
+    }
+
+    /** A local video file: the only tracks that get copies made ahead of time. */
     fun eligible(track: ServerTrack): Boolean =
         track.kind == TrackKind.LOCAL && track.mimeType?.startsWith("video/") == true && File(track.path).isFile
 
     /** The finished copy, or null while it doesn't exist (yet). */
     fun ready(track: ServerTrack, kind: Kind): File? =
-        if (!eligible(track)) null else File(dirFor(track), kind.fileName).takeIf { it.isFile && it.length() > 0 }
+        if (!canMake(track, kind)) null else File(dirFor(track), kind.fileName).takeIf { it.isFile && it.length() > 0 }
 
     /**
      * The copy, made now if needed (callers wait; concurrent callers share one ffmpeg run). Null when
      * it can't be made (no ffmpeg, a broken file): stream the original then.
      */
     suspend fun ensure(track: ServerTrack, kind: Kind): File? {
-        if (!eligible(track) || !enabled) return null
+        if (!canMake(track, kind) || !enabled) return null
         ready(track, kind)?.let { return it }
         val key = keyFor(track, kind)
         if (key in failedKeys) return null
@@ -112,7 +123,7 @@ class StreamVariants(
         videos = list
         failedKeys.clear()
         scope.launch(Dispatchers.IO) {
-            runCatching { removeStale(list) }.onFailure { log.warn("stream copies: cleanup failed: ${it.message}") }
+            runCatching { removeStale(tracks.filter { it.kind == TrackKind.LOCAL }) }.onFailure { log.warn("stream copies: cleanup failed: ${it.message}") }
         }
         if (!enabled || list.isEmpty()) return
         scope.launch {
@@ -174,6 +185,7 @@ class StreamVariants(
                     runFfmpeg(audioArgs(source, tmp, copy = false), track, kind)
             }
             Kind.VIDEO -> runFfmpeg(videoArgs(source, tmp), track, kind)
+            Kind.LOW -> runFfmpeg(lowArgs(source, tmp), track, kind)
         }
         if (!ok || !tmp.isFile || tmp.length() == 0L) { tmp.delete(); return null }
         if (!tmp.renameTo(out)) { tmp.delete(); return null }
@@ -184,6 +196,12 @@ class StreamVariants(
     private fun audioArgs(source: File, tmp: File, copy: Boolean): List<String> = listOf(
         "-i", source.absolutePath, "-map", "0:a:0", "-vn", "-sn", "-dn",
     ) + (if (copy) listOf("-c:a", "copy") else listOf("-c:a", "aac", "-b:a", "192k")) + listOf(
+        "-map_metadata", "0", "-movflags", "+faststart", "-f", "mp4", tmp.absolutePath,
+    )
+
+    private fun lowArgs(source: File, tmp: File): List<String> = listOf(
+        "-i", source.absolutePath, "-map", "0:a:0", "-vn", "-sn", "-dn",
+        "-c:a", "aac", "-b:a", "96k", "-ac", "2",
         "-map_metadata", "0", "-movflags", "+faststart", "-f", "mp4", tmp.absolutePath,
     )
 
@@ -260,5 +278,7 @@ class StreamVariants(
     private companion object {
         val NICE = File("/usr/bin/nice")
         const val TIMEOUT_MINUTES = 90L
+        /** Below this overall bitrate a LOW copy wouldn't save enough to be worth making. */
+        const val LOW_WORTH_KBPS = 140L
     }
 }

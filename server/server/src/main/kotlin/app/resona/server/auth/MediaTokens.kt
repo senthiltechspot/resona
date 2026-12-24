@@ -12,9 +12,17 @@ import java.util.concurrent.TimeUnit
  * A media token only works on media routes, expires after [LIFETIME_MS], and is tied to the
  * session that issued it, so signing out, a password reset or a revoked session ends it too.
  * The real session token never has to appear in a URL (where it could reach logs or history).
- * Kept in memory only: a restart simply makes clients ask for a new one.
+ * With a [storage] the grants (hashes only) survive a restart: players keep a media token for hours,
+ * and forgetting them all on every restart stopped playback on every connected device.
  */
-class MediaTokens(private val now: () -> Long = System::currentTimeMillis) {
+class MediaTokens(private val storage: Storage? = null, private val now: () -> Long = System::currentTimeMillis) {
+
+    /** Where grants outlive the process. Only the token's SHA-256 is ever passed on. */
+    interface Storage {
+        fun save(tokenHash: String, grant: Grant)
+        fun find(tokenHash: String): Grant?
+        fun deleteExpired(nowMs: Long)
+    }
 
     data class Grant(val userId: String, val sessionHash: String, val expiresAtMs: Long)
     data class Issued(val token: String, val expiresAtMs: Long)
@@ -26,7 +34,10 @@ class MediaTokens(private val now: () -> Long = System::currentTimeMillis) {
         prune()
         val token = ByteArray(24).also(random::nextBytes).joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
         val expires = now() + LIFETIME_MS
-        grants[hash(token)] = Grant(userId, sessionHash, expires)
+        val key = hash(token)
+        val grant = Grant(userId, sessionHash, expires)
+        grants[key] = grant
+        storage?.let { it.deleteExpired(now()); it.save(key, grant) }
         return Issued(token, expires)
     }
 
@@ -34,7 +45,7 @@ class MediaTokens(private val now: () -> Long = System::currentTimeMillis) {
     fun resolve(token: String): Grant? {
         if (token.length != 48) return null
         val key = hash(token)
-        val grant = grants[key] ?: return null
+        val grant = grants[key] ?: storage?.find(key)?.also { grants[key] = it } ?: return null
         if (grant.expiresAtMs < now()) { grants.remove(key); return null }
         return grant
     }

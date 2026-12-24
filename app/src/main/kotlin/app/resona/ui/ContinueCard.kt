@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.outlined.Album
@@ -47,6 +48,7 @@ fun PhoneContinueCard(
     onOpenAlbum: (() -> Unit)?,
     modifier: Modifier = Modifier,
     live: Boolean = false,
+    onDismiss: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(20.dp)
     Column(
@@ -91,6 +93,7 @@ fun PhoneContinueCard(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             ResonaPillButton(stringResource(R.string.home_resume), Icons.Filled.PlayArrow, onResume, Modifier.weight(1f), primary = true)
             onShuffle?.let { ResonaRoundButton(Icons.Filled.Shuffle, stringResource(R.string.home_shuffle_all), it, size = 36.dp) }
+            onDismiss?.let { ResonaRoundButton(Icons.Filled.Close, stringResource(R.string.sync_dismiss), it, size = 36.dp) }
             onOpenAlbum?.let { ResonaRoundButton(Icons.Outlined.Album, stringResource(R.string.home_open_album), it, size = 36.dp) }
         }
     }

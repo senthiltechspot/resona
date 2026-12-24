@@ -18,7 +18,7 @@ class SessionManager(private val store: ServerStore) {
         val token = ByteArray(32).also { SecureRandom().nextBytes(it) }.toHex()
         val hash = sha256Hex(token)
         val now = System.currentTimeMillis()
-        val expiresAt = now + TimeUnit.DAYS.toMillis(7)
+        val expiresAt = now + IDLE_MS
         val session = ServerSession(tokenHash = hash, userId = userId, expiresEpochMs = expiresAt)
         store.insertSession(session, userAgent, ip, now)
         return IssuedToken(token, session)
@@ -35,6 +35,13 @@ class SessionManager(private val store: ServerStore) {
 
     fun sha256Hex(text: String): String =
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).toHex()
+
+    companion object {
+        /** A device that connects at least this often stays signed in. */
+        val IDLE_MS: Long = TimeUnit.DAYS.toMillis(180)
+        /** However active, a session ends this long after sign-in. */
+        val MAX_AGE_MS: Long = TimeUnit.DAYS.toMillis(365)
+    }
 
     private fun ByteArray.toHex(): String = joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
 }

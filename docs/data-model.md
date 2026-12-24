@@ -14,6 +14,7 @@ its Room DB (queue, history, downloads, ratings). Server-side schema (SQLite, `s
 - `metadata`: trackId, musicBrainzRecordingId, youtubeVideoId, source
 - `users`: id, username, bcrypt password hash, role
 - `sessions`: tokenHash, expiresEpochMs
+- `media_tokens`: hashes of the media-only tokens in stream links, tied to a session
 
 ## Invariants
 

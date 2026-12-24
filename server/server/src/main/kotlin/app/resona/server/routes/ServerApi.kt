@@ -69,7 +69,6 @@ import java.nio.file.StandardCopyOption
 import java.sql.SQLException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 
 /** Route wiring for the Resona Server. All routes except login/health require auth. */
 class ServerApi(
@@ -93,7 +92,13 @@ class ServerApi(
     val jobs = JobRegistry()
 
     /** Media-only URL tokens (`?mt=`), so session tokens never appear in URLs. */
-    val mediaTokens = MediaTokens()
+    val mediaTokens = MediaTokens(object : MediaTokens.Storage {
+        override fun save(tokenHash: String, grant: MediaTokens.Grant) =
+            store.saveMediaToken(tokenHash, grant.userId, grant.sessionHash, grant.expiresAtMs)
+        override fun find(tokenHash: String): MediaTokens.Grant? =
+            store.mediaToken(tokenHash)?.let { (user, session, expires) -> MediaTokens.Grant(user, session, expires) }
+        override fun deleteExpired(nowMs: Long) = store.deleteExpiredMediaTokens(nowMs)
+    })
 
     /** Open live playback streams (`/api/playback/events`), per user. */
     internal val playbackHub = PlaybackHub()
@@ -557,8 +562,11 @@ class ServerApi(
         if (track == null) { respondJson(HttpStatusCode.NotFound, errorJson("Track not found")); return }
         // `variant=audio`: the sound of a video only (made now if needed, a second or two).
         // `variant=video`: the 720p copy when it is ready; the original otherwise.
+        // `variant=low`: ~96 kbit/s sound for slow connections (made now if needed); files that are
+        // already small are sent as they are.
         val variant = when (StreamVariants.Kind.of(parameters["variant"])) {
             StreamVariants.Kind.AUDIO -> streamVariants.ensure(track, StreamVariants.Kind.AUDIO)?.let { StreamVariants.Kind.AUDIO to it }
+            StreamVariants.Kind.LOW -> streamVariants.ensure(track, StreamVariants.Kind.LOW)?.let { StreamVariants.Kind.LOW to it }
             StreamVariants.Kind.VIDEO -> streamVariants.ready(track, StreamVariants.Kind.VIDEO)?.let { StreamVariants.Kind.VIDEO to it }
             null -> null
         }
@@ -895,8 +903,8 @@ class ServerApi(
         val VERSION: String = ServerApi::class.java.`package`?.implementationVersion ?: "dev"
         const val MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024
         const val MIN_PASSWORD_LENGTH = 8
-        val SESSION_IDLE_MS: Long = TimeUnit.DAYS.toMillis(7)
-        val SESSION_MAX_AGE_MS: Long = TimeUnit.DAYS.toMillis(30)
+        val SESSION_IDLE_MS: Long = SessionManager.IDLE_MS
+        val SESSION_MAX_AGE_MS: Long = SessionManager.MAX_AGE_MS
         const val MAX_LOGIN_ATTEMPTS = 10
         const val LOGIN_WINDOW_MS = 60_000L
         val ALLOWED_UPLOAD_EXTENSIONS = setOf(

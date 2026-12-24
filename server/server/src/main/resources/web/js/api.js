@@ -152,7 +152,15 @@ const RESONA = (() => {
   }
   const mediaToken = () => media;
   const q = encodeURIComponent;
-  const streamUrl = (t) => '/api/tracks/stream?id=' + q(t.id) + '&mt=' + q(media);
+  const streamUrl = (t, variant) => '/api/tracks/stream?id=' + q(t.id) + (variant ? '&variant=' + variant : '') + '&mt=' + q(media);
+  // Videos whose 720p copy is ready. Only these may be asked for as `variant=video`: the server sends
+  // the original for the others, and a copy finishing mid-play would swap files under the player.
+  let lightVideos = new Set();
+  async function loadLightVideos() {
+    const res = await quiet.get('/api/streams');
+    if (res.ok && res.data && Array.isArray(res.data.video)) lightVideos = new Set(res.data.video);
+  }
+  const hasLightVideo = (t) => lightVideos.has(t.id);
   // Lists and grids ask for small copies (`size`); `v` (the artwork's version) lets the browser
   // cache them for a long time. Pass size 0 for the original.
   const ART_SIZE = Math.round(320 * Math.min(2, window.devicePixelRatio || 1));
@@ -527,7 +535,7 @@ const RESONA = (() => {
   return {
     token, user, setSession, clearSession, signOut,
     request, get, post, put, del, quiet, upload, errorOf,
-    grabFrame, snapshot, streamUrl, artUrl, trackArt, albumCoverUrl, subtitleUrl, isVideo, refreshMediaToken, loadSavedMediaToken, mediaToken,
+    grabFrame, snapshot, streamUrl, loadLightVideos, hasLightVideo, artUrl, trackArt, albumCoverUrl, subtitleUrl, isVideo, refreshMediaToken, loadSavedMediaToken, mediaToken,
     fmtTime, fmtLong, fmtBytes, timeAgo, fmtDate, fmtDateTime, formatOf, deviceName, device,
     el, append, clear, icon, iconButton, artwork, artworkGradientIndex, skeletonGrid, skeletonRows,
     toast, dialog, debounce,

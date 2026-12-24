@@ -80,7 +80,7 @@
 
     <!-- Now Playing -->
     <string name="panel_lyrics">Lyrics</string>
-    <string name="panel_up_next">Up next</string>
+    <string name="panel_up_next">Queue</string>
     <string name="lyrics_none">No lyrics for this track.</string>
     <string name="add_favourite">Add to favorites</string>
     <string name="remove_favourite">Remove from favorites</string>
@@ -327,9 +327,7 @@
     <string name="sync_device_offline">%1$s is offline</string>
     <string name="sync_remote_failed">Couldn\'t reach %1$s</string>
     <string name="sync_seek_on">Seek on %1$s</string>
-    <string name="update_ready">Update downloaded. Restart Resona to use the new version.</string>
     <string name="update_later">Later</string>
-    <string name="update_restart">Restart</string>
     <string name="video_expand">Expand video</string>
     <string name="video_fullscreen">Full screen</string>
     <string name="video_shrink">Shrink video</string>
@@ -428,4 +426,36 @@
     <string name="library_history">History</string>
     <string name="library_sort_recent">Recent</string>
     <string name="search_press_ok">Press OK, then speak or type</string>
+    <string name="sync_controls">Controls</string>
+    <string name="sync_hide">Hide, and show this phone’s player</string>
+    <string name="queue_previous">Previously played</string>
+    <string name="queue_now_playing">Now playing</string>
+    <string name="queue_next_up">Next up</string>
+    <string name="settings_quality">Streaming quality</string>
+    <string name="settings_quality_sub">Smaller streams need a Resona Server that supports them</string>
+    <string name="settings_quality_auto">Automatic</string>
+    <string name="settings_quality_auto_help">Original quality, smaller while the connection is slow</string>
+    <string name="settings_quality_original">Original</string>
+    <string name="settings_quality_original_help">Always the file as it is</string>
+    <string name="settings_quality_saver">Data saver</string>
+    <string name="settings_quality_saver_help">Always about 96 kbit/s: under 1 MB a minute</string>
+    <string name="settings_group_updates">App updates</string>
+    <string name="update_auto">Update automatically</string>
+    <string name="update_auto_sub">Downloads new versions on Wi‑Fi and installs them while you’re not using Resona. Android may ask you to confirm.</string>
+    <string name="update_check_setting">Look for new versions</string>
+    <string name="update_check_setting_sub">Asks GitHub for the latest version when Resona opens. Nothing about you is sent.</string>
+    <string name="update_tap_to_check">Tap to check for updates</string>
+    <string name="update_debug_build">Development build: updates are off</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_none">You have the latest version</string>
+    <string name="update_available">Version %1$s is available</string>
+    <string name="update_downloading">Downloading version %1$s: %2$d%%</string>
+    <string name="update_ready_version">Version %1$s is ready to install</string>
+    <string name="update_installing">Installing version %1$s…</string>
+    <string name="update_now">Update</string>
+    <string name="update_install">Install</string>
+    <string name="update_failed_connection">Couldn’t reach GitHub. Tap to try again.</string>
+    <string name="update_failed_file">The download was damaged, so it wasn’t installed. Tap to try again.</string>
+    <string name="update_failed_signature">This copy of Resona was installed from somewhere else and can’t update itself. Tap to open the download page, then uninstall and install again.</string>
+    <string name="update_failed_install">Android couldn’t install the update. Tap to try again.</string>
 </resources>

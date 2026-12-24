@@ -68,11 +68,19 @@ class PlaybackSyncSession(
 
     private var playingHere = false
 
+    /**
+     * Playback started here and the server hasn't accepted that yet (a slow or dropped connection).
+     * Until it does, every save repeats the claim, and another device's routine saves don't stop
+     * this one: the user pressed play here last.
+     */
+    private var claimPending = false
+
     private fun serverNow() = now() + clockOffsetMs
 
     /** Playback started on this device: claim it. */
     suspend fun onPlaybackStarted() {
         playingHere = true
+        claimPending = true
         _bar.value = null
         save(takeover = true)
     }
@@ -83,10 +91,16 @@ class PlaybackSyncSession(
         if (!takeover && _bar.value is SyncBar.PlayingElsewhere) return
         val state = snapshot() ?: return
         playingHere = state.playing
-        when (val result = provider.savePlayback(state, since = lastSave, takeover = takeover)) {
+        val claim = takeover || (claimPending && state.playing)
+        when (val result = provider.savePlayback(state, since = lastSave, takeover = claim)) {
             is ProviderResult.Success -> when (val outcome = result.value) {
-                is PlaybackSaveOutcome.Saved -> lastSave = maxOf(lastSave, outcome.updatedAtMs)
-                is PlaybackSaveOutcome.TakenOver -> yieldTo(
+                is PlaybackSaveOutcome.Saved -> {
+                    lastSave = maxOf(lastSave, outcome.updatedAtMs)
+                    if (claim) claimPending = false
+                }
+                // Refused, but playback was started here while that save was on its way: the claim
+                // that follows settles it.
+                is PlaybackSaveOutcome.TakenOver -> if (claim || !claimPending) yieldTo(
                     SyncedPlayback(
                         deviceId = "", deviceName = outcome.deviceName, trackId = null, positionMs = 0,
                         playing = true, queue = emptyList(), queueIndex = 0, updatedAtMs = outcome.updatedAtMs,
@@ -127,7 +141,10 @@ class PlaybackSyncSession(
     /** This device started or stopped playing; the bar follows. */
     fun onPlayingChanged(playing: Boolean) {
         playingHere = playing
-        if (!playing) evaluate()
+        if (!playing) {
+            claimPending = false
+            evaluate()
+        }
     }
 
     private fun evaluate() {
@@ -147,7 +164,7 @@ class PlaybackSyncSession(
         val active = onStream || (remote.playing && serverNow() - remote.updatedAtMs < LIVE_WINDOW_MS)
         if (playingHere) {
             // Someone else started after this device's last save: step aside.
-            if (remote.playing && remote.updatedAtMs > lastSave && active) {
+            if (!claimPending && remote.playing && remote.updatedAtMs > lastSave && active) {
                 pause()
                 playingHere = false
                 dismissed = null
@@ -212,6 +229,7 @@ class PlaybackSyncSession(
     private suspend fun yieldTo(remote: SyncedPlayback, refresh: Boolean) {
         pause()
         playingHere = false
+        claimPending = false
         // A 409 only names the device; read the full state so "Play here" knows the song.
         val full = if (refresh) (provider.syncedPlayback() as? ProviderResult.Success)?.value ?: remote else remote
         latest = full

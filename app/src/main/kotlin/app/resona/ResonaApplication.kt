@@ -13,7 +13,8 @@ class ResonaApplication :
     coil.ImageLoaderFactory,
     app.resona.core.player.MediaCatalogOwner,
     app.resona.core.player.audio.PlaybackTuningOwner,
-    app.resona.core.player.download.StreamDataSourceFactoryOwner {
+    app.resona.core.player.download.StreamDataSourceFactoryOwner,
+    app.resona.core.player.StreamFallbackOwner {
     override val mediaCatalog: app.resona.core.player.MediaCatalog by lazy {
         app.resona.playback.AppMediaCatalog(this, dependencies)
     }
@@ -32,6 +33,7 @@ class ResonaApplication :
      * each time a row scrolls back into view.
      */
     private val defaultImageHttp by lazy { okhttp3.OkHttpClient() }
+    private val imageTokens by lazy { app.resona.server.MediaTokenInterceptor { dependencies.accountManager.serverClient() } }
     @Volatile private var cachedImageClient: Pair<String, okhttp3.OkHttpClient>? = null
 
     override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
@@ -54,7 +56,7 @@ class ResonaApplication :
                         allowInsecureTls = insecure,
                         extraHeaders = app.resona.core.provider.net.HttpOptions.parseHeaders(headersRaw),
                     )
-                    val built = if (options.isNoop) base else base.newBuilder().applyHttpOptions(options).build()
+                    val built = base.newBuilder().addInterceptor(imageTokens).applyHttpOptions(options).build()
                     cachedImageClient = cacheKey to built
                     built
                 }
@@ -86,9 +88,28 @@ class ResonaApplication :
         .crossfade(true)
         .build()
 
+    override val streamFallback = object : app.resona.core.player.StreamFallback {
+        override fun onStalled() = app.resona.playback.StreamChoice.onStalled()
+        override val preferLight get() = app.resona.playback.StreamChoice.lowBandwidth
+        override suspend fun lighter(item: androidx.media3.common.MediaItem) =
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { app.resona.playback.StreamChoice.restreamed(item, dependencies.activeProvider()) }.getOrNull()
+            }
+    }
+
+    /** Android's Data Saver is on for this app, or the mobile link is estimated below ~600 kbit/s. */
+    private fun linkIsSlow(): Boolean = runCatching {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        if (!cm.isActiveNetworkMetered) return false
+        if (android.os.Build.VERSION.SDK_INT >= 24 &&
+            cm.restrictBackgroundStatus == android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+        ) return true
+        cm.getNetworkCapabilities(cm.activeNetwork)?.linkDownstreamBandwidthKbps in 1..600
+    }.getOrDefault(false)
+
     override fun onCreate() {
         super.onCreate()
-        app.resona.playback.StreamChoice.load(dependencies.appSettings)
+        app.resona.playback.StreamChoice.load(dependencies.appSettings, slowLink = ::linkIsSlow)
 
         // Open Room and touch the Keystore off the main thread now, so the Activity's first
         // suspend point finds them hot instead of paying ~300–500 ms of cold init on screen.

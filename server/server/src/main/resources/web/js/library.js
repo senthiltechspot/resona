@@ -249,7 +249,8 @@ const Library = (() => {
       const playIt = () => Player.playList(list, i);
       const row = R.el('tr', 'track', null, { 'data-track-id': track.id, tabindex: '0' });
       row.addEventListener('dblclick', playIt);
-      row.addEventListener('click', () => { body.querySelectorAll('tr.selected').forEach((r) => r.classList.remove('selected')); row.classList.add('selected'); });
+      // A finger has no double-click: one tap plays. With a mouse, a click selects.
+      row.addEventListener('click', (e) => { if (window.matchMedia('(pointer: coarse)').matches && !e.target.closest('a, button')) { playIt(); return; } body.querySelectorAll('tr.selected').forEach((r) => r.classList.remove('selected')); row.classList.add('selected'); });
       row.addEventListener('keydown', (e) => { if (e.key === 'Enter') playIt(); });
       const num = R.el('td', 'num', [R.el('span', 'n', String(i + 1)), R.el('button', 'row-play', R.icon('play', 'sm'), { type: 'button', 'aria-label': 'Play ' + track.title, onclick: playIt })]);
       const sub = R.el('div', 't-sub', [

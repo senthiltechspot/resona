@@ -76,6 +76,8 @@ device took over while this one played; routine saves stop until playback starts
 | SYNC-28 | Progress between saves is extrapolated from the save's position and server time (clock offset from the stream's frames). Saves: at once on play, pause, seek and song change; routine saves every 10 s (web) / 30 s (Android) while playing. | Implemented. |
 | SYNC-29 | Battery: the Android app holds the stream only while it is in the foreground or playing; nothing runs in the background beyond Media3's own playback. Web: a hidden tab that isn't playing closes its stream after 2 minutes. | Implemented. Not yet: sync stops if Android destroys the activity while the playback service keeps playing. |
 | SYNC-30 | Background sync never shows the web page's loading bar (`RESONA.quiet` requests: sync, history, media-token refresh). | Implemented; verified in a browser. |
+| SYNC-31 | A start that the server hasn't accepted yet (slow or dropped connection) is repeated with every save, and other devices' routine saves don't pause this device meanwhile. | Implemented + tested (`PlaybackSyncSessionTest`; web `sync.js` `claimPending`). |
+| SYNC-32 | A device whose queue runs out saves `playing: false`, so the others stop showing it as playing. | Implemented; web verified in a browser. |
 
 ## Remaining before SEN-37 can be marked Done
 

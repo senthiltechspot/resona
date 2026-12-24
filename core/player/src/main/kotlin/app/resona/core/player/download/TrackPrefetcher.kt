@@ -11,6 +11,7 @@ import androidx.media3.datasource.cache.CacheWriter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -18,6 +19,9 @@ import kotlinx.coroutines.withContext
  * Buffers the next few tracks in the queue into the evictable playback cache while the current one
  * plays, so an advance or a skip starts with no delay. How much of each track it pulls is decided
  * live by [mode] (settings + network); it does nothing when that returns [PrefetchMode.Off].
+ *
+ * The current track comes first: nothing is fetched until it has [READY_MS] in its own buffer, and
+ * fetching stops when it runs dry, so on a slow connection the next songs never starve this one.
  *
  * This is invisible: bytes go to the playback cache under each item's stable custom cache key, never
  * to the download index, so nothing shows up in Downloads or the offline filter.
@@ -37,6 +41,24 @@ class TrackPrefetcher(
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = refresh()
         override fun onTimelineChanged(timeline: Timeline, reason: Int) = refresh()
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_BUFFERING) cancelAll()
+            refresh()
+        }
+    }
+
+    private var recheck: Job? = null
+
+    /** The current track has enough buffered (or all of it) to share the connection. */
+    private fun currentIsFed(): Boolean {
+        if (player.playbackState != Player.STATE_READY) return false
+        val left = if (player.duration > 0) player.duration - player.currentPosition else Long.MAX_VALUE
+        return player.totalBufferedDuration >= minOf(READY_MS, (left - 1_000).coerceAtLeast(0))
+    }
+
+    private fun cancelAll() {
+        running.values.forEach { it.writer.cancel(); it.job.cancel() }
+        running.clear()
     }
 
     fun start() {
@@ -46,15 +68,22 @@ class TrackPrefetcher(
 
     fun stop() {
         player.removeListener(listener)
-        running.values.forEach { it.writer.cancel(); it.job.cancel() }
-        running.clear()
+        recheck?.cancel()
+        cancelAll()
     }
 
     private fun refresh() {
         val budget = mode().byteBudget
         if (!mode().isActive) {
-            running.values.forEach { it.writer.cancel(); it.job.cancel() }
-            running.clear()
+            cancelAll()
+            return
+        }
+        recheck?.cancel()
+        if (!currentIsFed()) {
+            if (player.playbackState == Player.STATE_READY) recheck = scope.launch {
+                delay(RECHECK_MS)
+                refresh()
+            }
             return
         }
         val timeline = player.currentTimeline
@@ -94,7 +123,7 @@ class TrackPrefetcher(
         // fetch itself runs on IO.
         val job = scope.launch {
             withContext(Dispatchers.IO) { runCatching { writer.cache() } }
-            running.remove(key)
+            if (running[key]?.writer === writer) running.remove(key)
         }
         running[key] = Running(job, writer)
     }
@@ -107,6 +136,8 @@ class TrackPrefetcher(
 
     companion object {
         const val PREFETCH_AHEAD = 3
+        private const val READY_MS = 30_000L
+        private const val RECHECK_MS = 3_000L
 
         /** The windows after [currentIndex] worth buffering, clamped to the queue. */
         fun upcomingWindowIndices(currentIndex: Int, windowCount: Int, ahead: Int): List<Int> {

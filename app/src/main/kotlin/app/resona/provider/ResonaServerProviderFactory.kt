@@ -24,6 +24,8 @@ import java.io.IOException
 /** Registers the self-hosted Resona Server as a connectable provider (P-F). */
 class ResonaServerProviderFactory(
     private val clientForHost: (String) -> okhttp3.OkHttpClient? = { null },
+    /** Where the account with this id keeps its server session between launches. */
+    private val sessionsFor: (String) -> app.resona.server.SessionStore? = { null },
     /** This install's id and name for history and "Playing on …" (lazy: read from settings). */
     private val device: () -> app.resona.core.provider.PlaybackDevice = { app.resona.core.provider.PlaybackDevice("android-unknown-device", "Android") },
 ) : ProviderFactory {
@@ -47,7 +49,11 @@ class ResonaServerProviderFactory(
             syncedLyrics = Capability.Supported,
             downloads = Capability.Supported,
         ),
-        discovery = listOf(DiscoveryHint.PortSweep(listOf(8169))),
+        discovery = listOf(
+            // Servers from 0.2.13 on answer this; the sweep finds older ones.
+            DiscoveryHint.UdpBroadcast(port = 8169, probe = "who is ResonaServer?".toByteArray(Charsets.UTF_8), replyContains = "resona-server"),
+            DiscoveryHint.PortSweep(listOf(8169, 4533)),
+        ),
     )
 
     override fun create(account: ProviderAccount, secret: String?): MusicProvider {
@@ -62,6 +68,7 @@ class ResonaServerProviderFactory(
                 allowInsecureTls = account.extras["insecureTls"] == "true",
                 extraHeaders = HttpOptions.parseHeaders(account.extras["headers"]),
                 httpClient = clientForHost(host),
+                sessions = sessionsFor(account.id),
             ),
             accountId = ProviderAccountId(account.id),
             displayName = account.displayName,

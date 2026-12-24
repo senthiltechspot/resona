@@ -72,7 +72,7 @@
     <string name="library_nothing_synced">எதுவும் ஒத்திசைக்கப்படவில்லை.</string>
 
     <string name="panel_lyrics">வரிகள்</string>
-    <string name="panel_up_next">அடுத்து வரும்</string>
+    <string name="panel_up_next">வரிசை</string>
     <string name="lyrics_none">இந்தப் பாடலுக்கு வரிகள் இல்லை.</string>
     <string name="add_favourite">பிடித்தவைக்குச் சேர்</string>
     <string name="remove_favourite">பிடித்தவையிலிருந்து நீக்கு</string>
@@ -315,9 +315,7 @@
     <string name="sync_device_offline">%1$s இணைப்பில் இல்லை</string>
     <string name="sync_remote_failed">%1$s ஐ அடைய முடியவில்லை</string>
     <string name="sync_seek_on">%1$s இல் நகர்த்து</string>
-    <string name="update_ready">புதுப்பிப்பு பதிவிறக்கப்பட்டது. புதிய பதிப்பைப் பயன்படுத்த Resona-வை மறுதொடக்கம் செய்யவும்.</string>
     <string name="update_later">பிறகு</string>
-    <string name="update_restart">மறுதொடக்கம்</string>
     <string name="video_expand">வீடியோவைப் பெரிதாக்கு</string>
     <string name="video_fullscreen">முழுத் திரை</string>
     <string name="video_shrink">வீடியோவைச் சிறிதாக்கு</string>
@@ -416,4 +414,36 @@
     <string name="library_history">வரலாறு</string>
     <string name="library_sort_recent">சமீபத்தியவை</string>
     <string name="search_press_ok">OK அழுத்தி, பேசவும் அல்லது தட்டச்சு செய்யவும்</string>
+    <string name="sync_controls">கட்டுப்பாடுகள்</string>
+    <string name="sync_hide">மறைத்து, இந்த ஃபோனின் பிளேயரைக் காட்டு</string>
+    <string name="queue_previous">முன்பு இயங்கியவை</string>
+    <string name="queue_now_playing">இப்போது இயங்குகிறது</string>
+    <string name="queue_next_up">அடுத்தவை</string>
+    <string name="settings_quality">ஸ்ட்ரீமிங் தரம்</string>
+    <string name="settings_quality_sub">சிறிய ஸ்ட்ரீம்களுக்கு அவற்றை ஆதரிக்கும் Resona Server தேவை</string>
+    <string name="settings_quality_auto">தானியங்கு</string>
+    <string name="settings_quality_auto_help">அசல் தரம்; இணைப்பு மெதுவாக இருக்கும்போது சிறியது</string>
+    <string name="settings_quality_original">அசல்</string>
+    <string name="settings_quality_original_help">எப்போதும் கோப்பு உள்ளபடியே</string>
+    <string name="settings_quality_saver">டேட்டா சேமிப்பு</string>
+    <string name="settings_quality_saver_help">எப்போதும் சுமார் 96 kbit/s: நிமிடத்திற்கு 1 MB-க்கும் குறைவு</string>
+    <string name="settings_group_updates">ஆப் புதுப்பிப்புகள்</string>
+    <string name="update_auto">தானாகப் புதுப்பி</string>
+    <string name="update_auto_sub">புதிய பதிப்புகளை வைஃபையில் பதிவிறக்கி, நீங்கள் Resona-வைப் பயன்படுத்தாதபோது நிறுவும். Android உங்களிடம் உறுதிப்படுத்தக் கேட்கலாம்.</string>
+    <string name="update_check_setting">புதிய பதிப்புகளைத் தேடு</string>
+    <string name="update_check_setting_sub">Resona திறக்கும்போது சமீபத்திய பதிப்பை GitHub-இடம் கேட்கும். உங்களைப் பற்றி எதுவும் அனுப்பப்படாது.</string>
+    <string name="update_tap_to_check">புதுப்பிப்புகளைச் சரிபார்க்கத் தட்டவும்</string>
+    <string name="update_debug_build">மேம்பாட்டுப் பதிப்பு: புதுப்பிப்புகள் அணைக்கப்பட்டுள்ளன</string>
+    <string name="update_checking">சரிபார்க்கிறது…</string>
+    <string name="update_none">உங்களிடம் சமீபத்திய பதிப்பு உள்ளது</string>
+    <string name="update_available">பதிப்பு %1$s கிடைக்கிறது</string>
+    <string name="update_downloading">பதிப்பு %1$s பதிவிறக்கப்படுகிறது: %2$d%%</string>
+    <string name="update_ready_version">பதிப்பு %1$s நிறுவத் தயார்</string>
+    <string name="update_installing">பதிப்பு %1$s நிறுவப்படுகிறது…</string>
+    <string name="update_now">புதுப்பி</string>
+    <string name="update_install">நிறுவு</string>
+    <string name="update_failed_connection">GitHub-ஐ அடைய முடியவில்லை. மீண்டும் முயலத் தட்டவும்.</string>
+    <string name="update_failed_file">பதிவிறக்கம் சேதமடைந்ததால் நிறுவப்படவில்லை. மீண்டும் முயலத் தட்டவும்.</string>
+    <string name="update_failed_signature">இந்த Resona வேறு இடத்திலிருந்து நிறுவப்பட்டதால் தானாகப் புதுப்பிக்க முடியாது. பதிவிறக்கப் பக்கத்தைத் திறக்கத் தட்டி, நீக்கிவிட்டு மீண்டும் நிறுவவும்.</string>
+    <string name="update_failed_install">Android-ஆல் புதுப்பிப்பை நிறுவ முடியவில்லை. மீண்டும் முயலத் தட்டவும்.</string>
 </resources>

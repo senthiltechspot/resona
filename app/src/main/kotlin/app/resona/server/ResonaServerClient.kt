@@ -66,6 +66,13 @@ data class LyricsRecord(val trackId: String, val synced: String, val plain: Stri
 /** A non-2xx response from the Resona Server. */
 class ResonaServerHttpException(val status: Int, message: String?) : Exception(message)
 
+/** Keeps a server session across app restarts. Implementations must store it encrypted. */
+interface SessionStore {
+    /** The session saved for [key] (server and user), or null; never one saved for another key. */
+    fun load(key: String): String?
+    fun save(key: String, token: String)
+}
+
 /** Refused because plain HTTP was not explicitly opted into for this server (SEC-2/SEC-16). */
 class ResonaCleartextNotAllowedException : Exception("Cleartext HTTP requires explicit opt-in")
 
@@ -99,9 +106,10 @@ private fun JsonObject.serverTrack(): ServerTrack = ServerTrack(
 /**
  * OkHttp-based client for the Resona Server REST API.
  *
- * Keeps bearer tokens in memory keyed by `(baseUrl, username)` and automatically re-authenticates
- * once on HTTP 401 when credentials are supplied, so 7-day server session expiry never strands the
- * user. Enforces per-account cleartext opt-in (SEC-2) and strips credentials off-host on redirects
+ * Keeps bearer tokens in memory keyed by `(baseUrl, username)`, and in [sessions] (encrypted) across
+ * app restarts, so the app stays one signed-in device instead of making a new session every launch.
+ * Re-authenticates once on HTTP 401 when credentials are supplied, so an expired session never
+ * strands the user. Enforces per-account cleartext opt-in (SEC-2) and strips credentials off-host on redirects
  * (SEC-5).
  */
 class ResonaServerClient(
@@ -113,6 +121,7 @@ class ResonaServerClient(
     allowInsecureTls: Boolean = false,
     extraHeaders: Map<String, String> = emptyMap(),
     httpClient: OkHttpClient? = null,
+    private val sessions: SessionStore? = null,
 ) {
     /** Convenience constructor when an already-minted bearer token is held in memory (tests/scripts). */
     constructor(baseUrl: String, token: String, http: OkHttpClient) : this(
@@ -127,6 +136,8 @@ class ResonaServerClient(
     private val host: String = baseHttpUrl?.host.orEmpty()
     private val sessionKey: String = "$baseUrl|$username"
     private val authLock: Mutex = sharedAuthLocks.computeIfAbsent(sessionKey) { Mutex() }
+    private val mediaLock: Mutex = sharedAuthLocks.computeIfAbsent("media|$sessionKey") { Mutex() }
+    @Volatile private var persisted: String? = null
 
     init {
         if (!initialToken.isNullOrBlank()) {
@@ -209,15 +220,41 @@ class ResonaServerClient(
 
     private suspend fun ensureToken(): String {
         val existing = sharedTokens[sessionKey]
-        if (!existing.isNullOrBlank()) return existing
+        if (!existing.isNullOrBlank()) {
+            // Signed in by another instance (the sign-in screen): keep that session for next time.
+            if (persisted != existing) persist(existing)
+            return existing
+        }
         return authenticate(force = false)
     }
 
+    private suspend fun persist(token: String) {
+        persisted = token
+        if (sessions != null) withContext(Dispatchers.IO) { runCatching { sessions.save(sessionKey, token) } }
+    }
+
+    /** Whether [url] is this server's own (same scheme, host and port). */
+    fun serves(url: okhttp3.HttpUrl): Boolean =
+        baseHttpUrl != null && url.host.equals(host, ignoreCase = true) && url.port == baseHttpUrl.port && url.scheme == baseHttpUrl.scheme
+
     /** A valid media token, fetching a new one when missing or close to expiry. */
-    suspend fun ensureMediaToken(): String {
-        sharedMediaTokens[sessionKey]?.let { (tok, expires) ->
-            if (tok.isNotBlank() && expires - System.currentTimeMillis() > MEDIA_TOKEN_REFRESH_MS) return tok
+    suspend fun ensureMediaToken(): String = ensureMediaToken(rejected = null)
+
+    /**
+     * As [ensureMediaToken], but never answers with [rejected]: a token the server just refused (it
+     * was restarted, or the session ended). Many images can be refused at once; one of them asks.
+     */
+    suspend fun ensureMediaToken(rejected: String?): String {
+        validMediaToken()?.takeIf { it != rejected }?.let { return it }
+        return mediaLock.withLock {
+            validMediaToken()?.takeIf { it != rejected } ?: fetchMediaToken()
         }
+    }
+
+    private fun validMediaToken(): String? = sharedMediaTokens[sessionKey]
+        ?.takeIf { (tok, expires) -> tok.isNotBlank() && expires - System.currentTimeMillis() > MEDIA_TOKEN_REFRESH_MS }?.first
+
+    private suspend fun fetchMediaToken(): String {
         val obj = getObj("/api/auth/media-token") ?: throw ResonaServerHttpException(500, "no media token")
         val tok = obj.str("token")?.takeIf { it.isNotBlank() } ?: throw ResonaServerHttpException(500, "no media token")
         val expires = obj.long("expiresAtMs") ?: (System.currentTimeMillis() + MEDIA_TOKEN_REFRESH_MS)
@@ -225,11 +262,21 @@ class ResonaServerClient(
         return tok
     }
 
-    suspend fun authenticate(force: Boolean = false): String {
+    /**
+     * Signs in, unless a session other than [rejected] (one the server just refused) is already
+     * there: several calls refused at once then share one new session instead of making one each.
+     */
+    suspend fun authenticate(force: Boolean = false, rejected: String? = null): String {
         checkTransportAllowed()
         return authLock.withLock {
             if (!force) {
-                sharedTokens[sessionKey]?.takeIf { it.isNotBlank() }?.let { return@withLock it }
+                sharedTokens[sessionKey]?.takeIf { it.isNotBlank() && it != rejected }?.let { return@withLock it }
+                val kept = sessions?.let { withContext(Dispatchers.IO) { runCatching { it.load(sessionKey) }.getOrNull() } }
+                if (!kept.isNullOrBlank() && kept != rejected) {
+                    persisted = kept
+                    sharedTokens[sessionKey] = kept
+                    return@withLock kept
+                }
             }
             if (password.isBlank()) throw ResonaServerHttpException(401, "Missing credentials")
             val loginUrl = buildUrl("/api/auth/login")
@@ -250,6 +297,7 @@ class ResonaServerClient(
             sharedTokens[sessionKey] = issued
             // A new session invalidates media tokens from the old one.
             sharedMediaTokens.remove(sessionKey)
+            persist(issued)
             issued
         }
     }
@@ -263,8 +311,8 @@ class ResonaServerClient(
 
     /**
      * `http://host:port/api/tracks/stream?id=<id>&mt=<media token>` for Media3, plus
-     * `&variant=audio|video` for the server's lighter copies of a video (servers without them
-     * ignore it and send the original).
+     * `&variant=audio|video|low` for the server's lighter copies (servers without them ignore it
+     * and send the original).
      */
     suspend fun streamUrlAsync(trackId: String, variant: String? = null): String {
         checkTransportAllowed()
@@ -369,8 +417,7 @@ class ResonaServerClient(
             val (code, first) = executeWith(tok)
             if (code != 401) return@withContext first as T
             if (password.isBlank()) throw ResonaServerHttpException(401, "Authentication required")
-            sharedTokens.remove(sessionKey, tok)
-            tok = authenticate(force = true)
+            tok = authenticate(rejected = tok)
             val (retryCode, second) = executeWith(tok)
             if (retryCode == 401) throw ResonaServerHttpException(401, "Authentication required")
             second as T
@@ -449,8 +496,7 @@ class ResonaServerClient(
                 var response = open(token)
                 if (response.code == 401 && password.isNotBlank()) {
                     response.close()
-                    sharedTokens.remove(sessionKey, token)
-                    token = authenticate(force = true)
+                    token = authenticate(rejected = token)
                     response = open(token)
                 }
                 response.use { r ->

@@ -5,6 +5,42 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 
 ## [Unreleased]
 
+## [0.2.13]
+
+### Added
+- **Android: updates without an app store.** Resona looks for new versions on GitHub and installs
+  them from inside the app. Settings → App updates has two switches: "Look for new versions" (on)
+  and "Update automatically" (off). A download is installed only if its SHA-256 matches the release
+  and it is signed with the same key as the installed app.
+- **Slow connections.** The server makes a ~96 kbit/s copy of a song the first time it is asked for
+  (`variant=low` on `/api/tracks/stream`). The app and the web player switch to it when playback
+  stalls or the connection is slow. Android: Settings → Streaming quality (Automatic, Original,
+  Data saver).
+- **Server: answers the app's network search** (UDP, same port number as HTTP), so it is found at
+  once and by name. With Docker, publish `8169:8169/udp` as well.
+
+### Changed
+- **You stay signed in.** Sessions last 180 days without use and up to a year (was 7 and 30 days),
+  and the app keeps its session between launches instead of signing in again each time.
+- **Android: one player at the bottom.** When another device plays, the mini player shows that device
+  instead of a second bar on top of it, and the Continue card on Home hides while a player shows.
+- **The queue shows what already played**, in the app and the web player: Previous, Now playing and
+  Next up. Tap any song to go to it.
+- The in-app update through Google Play is gone.
+
+### Fixed
+- **Nothing played after the server restarted or the app was open for a while.** Stream links carry a
+  token that only lived in the server's memory. Tokens now survive restarts, and the app and the web
+  player get a new one and carry on when an old one is refused.
+- **Playback stopped away from home.** A dropped connection is retried and playback continues where
+  it was; the phone stays awake while it streams; following the network from Wi-Fi to mobile data
+  works; the next song is no longer fetched while the current one is still loading.
+- **Devices no longer pause each other** when a start hasn't reached the server yet, and a browser that
+  finished its queue no longer shows as playing on the other devices.
+- **Web: tapping a song in a playlist started the playlist from the top.**
+- **Android: servers on the network weren't found** when mobile data was the default connection, or
+  when the scan ran out of time.
+
 ## [0.2.12]
 
 ### Added

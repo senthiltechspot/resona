@@ -122,6 +122,7 @@
   async function showApp() {
     // With a token saved from the last visit the app draws at once; otherwise wait for one.
     if (R.loadSavedMediaToken()) R.refreshMediaToken(); else await R.refreshMediaToken();
+    R.loadLightVideos();
     login.classList.add('hidden');
     app.classList.remove('hidden');
     applyUser(R.user());

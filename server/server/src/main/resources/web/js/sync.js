@@ -21,6 +21,7 @@ const PlaybackSync = (() => {
   let lastSavedAt = 0;             // server time of our last save
   let lastSaveLocal = 0;
   let saving = false;
+  let claimPending = false;        // playback started here, and the server hasn't accepted that yet
   let started = false;
   let yielded = false;             // another device took over; don't overwrite its state until we play again
 
@@ -70,13 +71,20 @@ const PlaybackSync = (() => {
    * routine saves are refused (409) once another device took over, and we step aside.
    */
   async function save(force, takeover) {
+    if (takeover) claimPending = true;
     if (!R.token() || !Player.current() || saving || (yielded && !takeover)) return;
+    // Until the claim gets through (a slow or dropped connection), every save repeats it.
+    takeover = claimPending;
     if (!force && Date.now() - lastSaveLocal < SAVE_EVERY_MS) return;
     saving = true;
     const res = await R.quiet.put('/api/playback', Object.assign(stateBody(), { since: lastSavedAt, takeover: !!takeover }));
     saving = false;
     lastSaveLocal = Date.now();
-    if (res.ok && res.data) lastSavedAt = Math.max(lastSavedAt, res.data.updatedAtMs);
+    if (res.ok && res.data) {
+      lastSavedAt = Math.max(lastSavedAt, res.data.updatedAtMs);
+      if (takeover) claimPending = false;
+      else if (claimPending) save(true, true); // started here while a routine save was on its way
+    }
     else if (res.status === 409) { if (Player.isPlaying()) stepAside(res.data && res.data.deviceName); readOnce(); }
   }
   function saveOnLeave() {
@@ -91,6 +99,7 @@ const PlaybackSync = (() => {
   }
   function stepAside(deviceName) {
     yielded = true;
+    claimPending = false;
     if (Player.isPlaying()) Player.media().pause();
     R.toast('Now playing on ' + (deviceName || 'another device'));
   }
@@ -183,7 +192,8 @@ const PlaybackSync = (() => {
     }
     remote = st;
     // Another device started after our last save while we play: step aside.
-    if (Player.isPlaying() && st.playing && st.updatedAtMs > lastSavedAt) stepAside(st.deviceName);
+    // Not while our own start is still on its way: that device's routine save would stop us.
+    if (Player.isPlaying() && !claimPending && st.playing && st.updatedAtMs > lastSavedAt) stepAside(st.deviceName);
     render();
   }
 
@@ -363,9 +373,11 @@ const PlaybackSync = (() => {
     const audio = document.getElementById('audio');
     const video = document.getElementById('video');
     Player.on('track', () => { yielded = false; render(); setTimeout(() => save(true, true), 1500); });
+    // Without this the other devices would go on showing "Playing on …" after the last song.
+    Player.on('stopped', () => { claimPending = false; save(true); render(); });
     for (const m of [audio, video]) {
       m.addEventListener('play', () => { yielded = false; render(); save(true, true); connect(); });
-      m.addEventListener('pause', () => { if (m === Player.media() && !m.ended) save(true); render(); });
+      m.addEventListener('pause', () => { claimPending = false; if (m === Player.media() && !m.ended) save(true); render(); });
       m.addEventListener('seeked', () => { if (m === Player.media()) save(true); });
       m.addEventListener('timeupdate', () => { if (m === Player.media() && !m.paused) save(false); });
     }

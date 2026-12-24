@@ -9,6 +9,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.cast.CastPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import app.resona.core.player.audio.AudioFadeController
@@ -52,6 +53,7 @@ class ResonaPlaybackService : MediaLibraryService() {
     private var fade: AudioFadeController? = null
     private var timer: SleepTimerController? = null
     private var prefetcher: TrackPrefetcher? = null
+    private var keeper: PlaybackKeeper? = null
     private val connectivity: ConnectivityManager? get() = getSystemService(ConnectivityManager::class.java)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -84,12 +86,25 @@ class ResonaPlaybackService : MediaLibraryService() {
         super.onCreate()
         ResonaDownloads.playbackCacheMaxBytes = tuning.playbackCacheMaxMb.coerceAtLeast(64).toLong() * 1024 * 1024
         val localPlayer = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(ResonaDownloads.dataSourceFactory(this)))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(ResonaDownloads.dataSourceFactory(this))
+                    .setLoadErrorHandlingPolicy(PlaybackKeeper.loadErrorPolicy()),
+            )
+            // Start after a second of music, but keep up to three minutes ahead, so a tunnel or a
+            // weak spot on mobile data passes unheard. After running dry, wait for a little more.
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(60_000, 180_000, 1_000, 4_000)
+                    .build(),
+            )
+            // Keeps the CPU and Wi-Fi awake while streaming with the screen off.
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .build()
         exo = localPlayer
+        livePlayer = localPlayer
         localPlayer.playbackParameters = PlaybackParameters(tuning.playbackSpeed.coerceIn(0.25f, 3f))
         applyPreloadConfig()
         // One Player owns local/remote state and transfers queue, position, repeat and shuffle.
@@ -132,6 +147,14 @@ class ResonaPlaybackService : MediaLibraryService() {
             }
         })
 
+        keeper = PlaybackKeeper(
+            context = this,
+            player = localPlayer,
+            scope = scope,
+            fallback = (application as? StreamFallbackOwner)?.streamFallback,
+            isOnline = { connectivity?.activeNetwork != null },
+        ).also(localPlayer::addListener)
+
         prefetcher = TrackPrefetcher(
             player = localPlayer,
             cacheFactory = ResonaDownloads.playbackCacheFactory(this),
@@ -145,6 +168,10 @@ class ResonaPlaybackService : MediaLibraryService() {
             networkCallback = object : ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     scope.launch { applyPreloadConfig() }
+                }
+
+                override fun onAvailable(network: Network) {
+                    scope.launch { keeper?.onOnline() }
                 }
 
                 override fun onLost(network: Network) {
@@ -244,6 +271,7 @@ class ResonaPlaybackService : MediaLibraryService() {
         networkCallback = null
         prefetcher?.stop()
         prefetcher = null
+        keeper = null
         scope.cancel()
         fade?.stop()
         timer?.cancel()
@@ -252,6 +280,7 @@ class ResonaPlaybackService : MediaLibraryService() {
         Companion.sleepTimer = null
         Companion.fadeController = null
         exo = null
+        livePlayer = null
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()
@@ -262,6 +291,11 @@ class ResonaPlaybackService : MediaLibraryService() {
      * also the only time the tuning UI (reached from Now Playing) is meaningful.
      */
     companion object {
+        private var livePlayer: Player? = null
+
+        /** Music is playing (or about to). Main thread only, like the player. */
+        val isPlaying: Boolean get() = livePlayer?.let { it.playWhenReady && it.mediaItemCount > 0 && it.playbackState != Player.STATE_ENDED } == true
+
         @Volatile var audioEffects: ResonaAudioEffects? = null
             private set
 

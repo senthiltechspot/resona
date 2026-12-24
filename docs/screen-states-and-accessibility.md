@@ -91,3 +91,13 @@ row to preserve title space. Search provides horizontal artist/album shelves,
 type filters, cancellable remote refresh and local results. Artist details offer
 Albums/Songs and keep the artist beneath an opened album. Startup and fetch
 failures have visible states with retry; no measured latency claim is made.
+
+## One player, whole queue, updates (2026-12-24)
+
+- One bottom player on phones: this device's, or, while another device plays, that device's with its
+  controls and "Play here". Home's Continue card hides while either shows. Android TV keeps its bar.
+- The queue has Previous, Now playing and Next up sections, opens at the current song, and every row
+  can be tapped (app and web player).
+- Setup looks for servers by itself; the scan ends after 20 seconds and can be repeated.
+- Settings → App updates: checking, download progress, ready, installing and each failure have their own
+  text and a way to try again.

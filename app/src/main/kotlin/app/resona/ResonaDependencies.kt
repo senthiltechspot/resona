@@ -35,6 +35,7 @@ interface ResonaDependencies {
     val downloads: Downloads
     val artistImages: app.resona.artwork.ArtistImageResolver
     val onlineLyrics: app.resona.metadata.LrcLibLyrics
+    val appUpdater: app.resona.update.AppUpdater
 
     /** The configured provider, or the bundled demo provider when no account exists. */
     fun activeProvider(): MusicProvider
@@ -55,7 +56,7 @@ class DefaultResonaDependencies(context: Context) : ResonaDependencies {
                 JellyfinProviderFactory(lan),
                 app.resona.core.provider.filetree.WebDavProviderFactory(lan),
                 app.resona.provider.LocalFolderProviderFactory(appContext),
-                app.resona.provider.ResonaServerProviderFactory(lan, device = { appSettings.playbackDevice }),
+                app.resona.provider.ResonaServerProviderFactory(lan, sessionsFor = { app.resona.account.ServerSessions(credentialStore, it) }, device = { appSettings.playbackDevice }),
             ),
         )
     }
@@ -74,6 +75,7 @@ class DefaultResonaDependencies(context: Context) : ResonaDependencies {
     private val downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override val artistImages by lazy { app.resona.artwork.ArtistImageResolver(appContext) }
+    override val appUpdater by lazy { app.resona.update.AppUpdater(appContext, appSettings) }
     override val onlineLyrics by lazy { app.resona.metadata.LrcLibLyrics() }
 
     override val downloads: Downloads by lazy {

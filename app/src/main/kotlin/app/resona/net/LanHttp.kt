@@ -18,21 +18,34 @@ import okhttp3.OkHttpClient
 class LanHttp(context: Context) {
     private val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
-    @Volatile private var cached: Pair<Network, OkHttpClient>? = null
+    /**
+     * Picks the Wi-Fi / Ethernet network for each new connection, not once: a client made at home
+     * keeps working after the phone left and came back (a [Network] is dead once it disconnects).
+     */
+    private val sockets = object : javax.net.SocketFactory() {
+        private fun current(): javax.net.SocketFactory = localNetwork()?.socketFactory ?: getDefault()
+        override fun createSocket(): java.net.Socket = current().createSocket()
+        override fun createSocket(host: String, port: Int): java.net.Socket = current().createSocket(host, port)
+        override fun createSocket(host: String, port: Int, local: java.net.InetAddress, localPort: Int): java.net.Socket =
+            current().createSocket(host, port, local, localPort)
+        override fun createSocket(host: java.net.InetAddress, port: Int): java.net.Socket = current().createSocket(host, port)
+        override fun createSocket(host: java.net.InetAddress, port: Int, local: java.net.InetAddress, localPort: Int): java.net.Socket =
+            current().createSocket(host, port, local, localPort)
+    }
+
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .socketFactory(sockets)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
 
     fun forHost(rawHost: String): OkHttpClient? {
         val host = rawHost.trim().substringAfter("://").substringBefore('/')
             .substringBeforeLast(':').removeSurrounding("[", "]")
         if (host.isEmpty() || !isPrivate(host)) return null
-        val network = localNetwork() ?: return null
-        cached?.let { (n, c) -> if (n == network) return c }
-        val client = OkHttpClient.Builder()
-            .socketFactory(network.socketFactory)
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(60, TimeUnit.SECONDS)
-            .build()
-        cached = network to client
         return client
     }
 

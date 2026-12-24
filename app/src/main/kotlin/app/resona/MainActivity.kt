@@ -90,6 +90,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
@@ -242,6 +246,7 @@ import app.resona.ui.reorderableItem
 import app.resona.playback.LibraryPlayback
 import app.resona.playback.artworkUrl
 import app.resona.playback.remoteId
+import app.resona.playback.wantsToPlay
 import app.resona.playback.toTrack
 import app.resona.core.player.ResonaPlaybackService
 import app.resona.core.provider.ArtistProvider
@@ -269,9 +274,6 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
      *  cold-start window is the icon, not a skeleton flashing in and out. */
     @Volatile private var contentReady = false
 
-    /** Google Play in-app updates (Play installs only); created in onCreate. */
-    private lateinit var updates: app.resona.update.InAppUpdates
-
     /**
      * A TV's "Sign in with your phone" QR code opened from the camera app. A link can come from any
      * app or web page, so it never counts as proof of the TV on screen: the code is still typed.
@@ -288,22 +290,20 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         readPairLink(intent)
     }
 
-    override fun onResume() {
-        super.onResume()
-        updates.resume()
+    override fun onStart() {
+        super.onStart()
+        dependencies.appUpdater.onForeground()
     }
 
-    override fun onDestroy() {
-        updates.close()
-        super.onDestroy()
+    override fun onStop() {
+        if (!isChangingConfigurations) dependencies.appUpdater.onBackground()
+        super.onStop()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
         splash.setKeepOnScreenCondition { !contentReady }
         super.onCreate(savedInstanceState)
-        updates = app.resona.update.InAppUpdates(this)
-        updates.check()
         if (savedInstanceState == null) readPairLink(intent)
         setContent {
             ResonaTheme(darkTheme = true) { TvFocusHighlight {
@@ -371,7 +371,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                             initialRows = emptyList()
                         })
                     }
-                    app.resona.update.InAppUpdateBanner(updates, Modifier.align(Alignment.TopCenter))
+                    app.resona.update.UpdateBanner(dependencies.appUpdater, remember { dependencies.appSettings.dismissedUpdate }, Modifier.align(Alignment.TopCenter))
                     pairLink?.let { link ->
                         if (!ready) return@let
                         if (account == null || provider == null) {
@@ -563,6 +563,23 @@ private fun ProviderPickerStep(
     val found = remember { androidx.compose.runtime.mutableStateListOf<app.resona.core.provider.discovery.DiscoveredServer>() }
     val allHints = remember(providers) { providers.flatMap { it.discovery }.distinct() }
 
+    fun scan() {
+        if (scanning) return
+        scanning = true; scanned = false; found.clear()
+        scanScope.launch {
+            kotlinx.coroutines.withTimeoutOrNull(20_000) {
+                discover(allHints).collect { s ->
+                    // The same server can answer twice: a reply that says what it is (and its name) wins.
+                    val at = found.indexOfFirst { it.baseUrl == s.baseUrl }
+                    if (at < 0) found.add(s) else if (found[at].name == found[at].host && s.name != s.host) found[at] = s
+                }
+            }
+            scanning = false; scanned = true
+        }
+    }
+    // Look straight away: most people's server is on the same Wi-Fi.
+    LaunchedEffect(allHints) { if (allHints.isNotEmpty() && !scanned) scan() }
+
     val isTv = rememberIsTelevision()
     val scanFocus = remember { androidx.compose.ui.focus.FocusRequester() }
 
@@ -595,15 +612,7 @@ private fun ProviderPickerStep(
             trailing = { if (scanning) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) },
             enabled = !scanning,
             modifier = Modifier.focusRequester(scanFocus),
-            onClick = {
-                scanning = true; scanned = false; found.clear()
-                scanScope.launch {
-                    kotlinx.coroutines.withTimeoutOrNull(12_000) {
-                        discover(allHints).collect { s -> if (found.none { it.baseUrl == s.baseUrl }) found.add(s) }
-                    }
-                    scanning = false; scanned = true
-                }
-            },
+            onClick = ::scan,
         )
         // A TV screen never scrolls, so it shows only the first couple of servers found.
         found.take(if (isTv) 2 else found.size).forEach { s ->
@@ -1542,15 +1551,29 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     suspend fun mediaItemFor(track: Track): MediaItem? {
         val isVideo = app.resona.playback.StreamChoice.isVideo(track.mimeType)
         val uri = track.streamUri
             ?: dependencies.libraryRepository.completedLocalUri(track.recordingId.value)
-            ?: if (!offlineMode) (provider.streamUri(track.id, app.resona.playback.StreamChoice.options(track.mimeType)) as? ProviderResult.Success)?.value else null
+            ?: if (!offlineMode) {
+                // A download plays its kept original; the rest may stream lighter (StreamChoice).
+                val result = if (track.recordingId.value in offlineIds) provider.streamUri(track.id)
+                    else provider.streamUri(track.id, app.resona.playback.StreamChoice.options(track.mimeType))
+                (result as? ProviderResult.Success)?.value
+            } else null
             ?: return null
         return MediaItem.Builder()
             .setMediaId(track.recordingId.value)
             .setUri(uri)
+            .apply {
+                // A stable key: the URL holds a token that changes, and must not name cached files.
+                if (track.streamUri == null && uri?.startsWith("http", ignoreCase = true) == true) {
+                    setCustomCacheKey(app.resona.playback.StreamChoice.cacheKey(
+                        app.resona.core.player.download.ResonaDownloads.cacheKey(track.providerAccountId.value, track.providerTrackId), uri,
+                    ))
+                }
+            }
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
@@ -1615,16 +1638,18 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
             snapshot = snapshot@{
                 val player = controller
                 val current = player.currentMediaItem?.mediaId ?: return@snapshot null
-                val remoteOf = latestRows.associate { it.recordingId to it.remoteId }
+                val synced = latestRows.associate { it.recordingId to it.remoteId }
+                val remoteOf = { id: String -> synced[id] ?: queuedIdentity[id]?.remoteId }
                 val ids = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
-                val queue = ids.mapNotNull { remoteOf[it] }
-                val trackId = remoteOf[current] ?: return@snapshot null
+                val queue = ids.mapNotNull(remoteOf)
+                // Songs played straight from the server may not be in the synced library yet.
+                val trackId = remoteOf(current) ?: return@snapshot null
                 app.resona.core.provider.SyncedPlayback(
                     deviceId = syncProvider.playbackDevice.id,
                     deviceName = syncProvider.playbackDevice.name,
                     trackId = trackId,
                     positionMs = player.currentPosition.coerceAtLeast(0),
-                    playing = player.isPlaying,
+                    playing = player.isPlaying || player.wantsToPlay(),
                     queue = queue,
                     queueIndex = queue.indexOf(trackId).coerceAtLeast(0),
                 )
@@ -1642,6 +1667,16 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
         session.dismiss()
         playLibrary(rows, index, session.resumePositionMs(state, row.durationMs))
     }
+    // The other device counts as the player while it plays, and when it pauses after playing; one
+    // that was already paused when the app opened is only offered on Home.
+    var heardFrom by remember(syncSession) { mutableStateOf<String?>(null) }
+    val elsewhereNow = syncBar as? app.resona.playback.SyncBar.PlayingElsewhere
+    LaunchedEffect(elsewhereNow?.state?.deviceId, elsewhereNow?.state?.playing) {
+        elsewhereNow?.state?.let { if (it.playing) heardFrom = it.deviceId }
+    }
+    val remotePlayer = elsewhereNow?.takeIf { it.state.playing || it.state.deviceId == heardFrom }
+    val remoteRow = syncBar?.state?.trackId?.let { id -> remember(id, libraryTracks) { libraryTracks.firstOrNull { it.remoteId == id } } }
+    val remoteArtwork = remoteRow?.artworkUrl(provider)
     // Saves, the live stream and remote control: see LivePlaybackSync.
     app.resona.playback.LivePlaybackSync(syncSession, provider, controller, isPlaying)
 
@@ -1704,6 +1739,16 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
                     { t -> addingToPlaylist = listOfNotNull(queuedIdentity[t.recordingId.value]
                         ?: libraryTracks.firstOrNull { it.remoteId == t.providerTrackId }) }
                 } else null,
+                hasPlayer = nowPlaying != null || remotePlayer != null,
+                elsewhere = syncBar?.takeIf { remotePlayer == null && !isPlaying && remoteRow != null }?.let { bar ->
+                    ContinueElsewhere(
+                        title = bar.state.title ?: remoteRow?.title.orEmpty(),
+                        device = bar.state.deviceName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.sync_other_device),
+                        artworkUrl = remoteArtwork,
+                        onContinue = { continueHere(bar.state) },
+                        onDismiss = { syncSession?.dismiss() },
+                    )
+                },
             )
             Destination.Search -> SearchScreen(
                 provider = provider,
@@ -1860,13 +1905,26 @@ internal fun ResonaApp(dependencies: ResonaDependencies, account: AccountRecord,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 Column {
-                    syncBar?.let { bar ->
-                        syncSession?.let { session ->
-                            app.resona.playback.RemotePlaybackBar(bar, session, onPlayHere = { continueHere(bar.state) }, isTv = isTv)
+                    if (isTv) {
+                        syncBar?.let { bar ->
+                            syncSession?.let { session ->
+                                app.resona.playback.RemotePlaybackBar(bar, session, onPlayHere = { continueHere(bar.state) }, isTv = true)
+                            }
                         }
                     }
-                    // TV shows what's playing in the rail instead; height is the scarce axis there.
-                    if (!isTv) nowPlaying?.let { np ->
+                    // One player at a time: the other device's while it is the one playing (this
+                    // phone's queue waits), otherwise this phone's. TV shows what's playing in the
+                    // rail instead; height is the scarce axis there.
+                    val elsewhere = remotePlayer
+                    val session = syncSession
+                    if (!isTv && elsewhere != null && session != null) {
+                        app.resona.playback.RemoteMiniPlayer(
+                            bar = elsewhere,
+                            session = session,
+                            artworkUrl = remoteArtwork,
+                            onPlayHere = { continueHere(elsewhere.state) },
+                        )
+                    } else if (!isTv) nowPlaying?.let { np ->
                         MiniPlayer(
                             np,
                             isPlaying,
@@ -3252,11 +3310,17 @@ private fun QueuePanel(controller: MediaController, onQueueChanged: () -> Unit) 
         (0 until controller.mediaItemCount).map { i ->
             val item = controller.getMediaItemAt(i)
             QueueRow(id = item.mediaId.ifBlank { "index:$i" }, index = i, metadata = item.mediaMetadata)
+        }.let { rows ->
+            // A song can be queued twice: the second copy needs its own key.
+            val seen = HashMap<String, Int>()
+            rows.map { row -> val n = seen.merge(row.id, 1, Int::plus)!!; if (n == 1) row else row.copy(key = "${row.id}#$n") }
         }
     }
     val current = remember(version) { controller.currentMediaItemIndex }
 
-    val listState = rememberLazyListState()
+    // Opens at the current song with the one before it peeking out, so it's plain that the songs
+    // already played are up there.
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (controller.currentMediaItemIndex - 1).coerceAtLeast(0))
     // Move the item live so the list tracks the finger, but persist the queue once on release.
     val reorder = rememberReorderState(
         listState = listState,
@@ -3267,17 +3331,32 @@ private fun QueuePanel(controller: MediaController, onQueueChanged: () -> Unit) 
     LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         // Keyed by media id, not position: the row must keep its identity while it is being dragged
         // past its neighbours.
-        items(items, key = { it.id }) { row ->
+        items(items, key = { it.key }) { row ->
             val index = row.index
             val meta = row.metadata
+            // Section labels live inside the rows, so a row's place in the list stays its place in
+            // the queue (drag to reorder relies on that).
+            Column(Modifier.then(if (reorder.isDragging(row.key)) Modifier else Modifier.animateItem()).reorderableItem(reorder, row.key)) {
+            when {
+                index == current -> R.string.queue_now_playing
+                index == current + 1 -> R.string.queue_next_up
+                index == 0 -> R.string.queue_previous
+                else -> null
+            }?.let { label ->
+                Text(
+                    stringResource(label),
+                    Modifier.padding(start = 4.dp, top = if (index == 0) 4.dp else 16.dp, bottom = 8.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (index == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             val subtitle = listOfNotNull(
                 meta.artist?.toString()?.takeIf { it.isNotBlank() },
                 meta.albumTitle?.toString()?.takeIf { it.isNotBlank() },
             ).joinToString(" · ")
             SwipeActionRow(
-                modifier = Modifier
-                    .then(if (reorder.isDragging(row.id)) Modifier else Modifier.animateItem())
-                    .reorderableItem(reorder, row.id),
+                modifier = Modifier.graphicsLayer { alpha = if (index < current) 0.7f else 1f },
                 onRemove = if (index != current) {
                     { controller.removeMediaItem(index); onQueueChanged() }
                 } else {
@@ -3292,14 +3371,16 @@ private fun QueuePanel(controller: MediaController, onQueueChanged: () -> Unit) 
                     mediaId = row.id,
                     modifier = Modifier.background(MaterialTheme.colorScheme.surface),
                     onClick = { controller.seekTo(index, 0L); controller.play() },
-                    trailing = { DragHandle(Modifier.reorderHandle(reorder, row.id)) },
+                    trailing = { DragHandle(Modifier.reorderHandle(reorder, row.key)) },
                 )
+            }
             }
         }
     }
 }
 
-private data class QueueRow(val id: String, val index: Int, val metadata: MediaMetadata)
+/** [key] is unique in the list; [id] is the song's media id. */
+private data class QueueRow(val id: String, val index: Int, val metadata: MediaMetadata, val key: String = id)
 
 /**
  * One row of a reorderable media list. Queue and playlist share it so the two lists are visually
@@ -3437,6 +3518,15 @@ private fun formatTime(ms: Long): String {
     return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
 }
 
+/** Home's offer to carry on with what another device stopped playing. */
+private class ContinueElsewhere(
+    val title: String,
+    val device: String,
+    val artworkUrl: String?,
+    val onContinue: () -> Unit,
+    val onDismiss: () -> Unit,
+)
+
 @Composable
 private fun HomeScreen(
     serverName: String,
@@ -3452,6 +3542,8 @@ private fun HomeScreen(
     onShowAllRecent: () -> Unit,
     onOpenArtist: ((app.resona.core.model.Artist) -> Unit)?,
     onAddToPlaylist: ((Track) -> Unit)?,
+    hasPlayer: Boolean = false,
+    elsewhere: ContinueElsewhere? = null,
 ) {
     fun Track.identity() = "${title.trim().lowercase()}|${artist.name.trim().lowercase()}"
     val quickAccess = remember(tracks) { tracks.take(6) }
@@ -3493,7 +3585,20 @@ private fun HomeScreen(
         }
         // The last song played (or the library's first on a fresh install), ready to pick up again.
         val hero = recentlyPlayed.firstOrNull() ?: quickAccess.firstOrNull()
-        if (hero != null) item(key = "continue") {
+        // Another device's song to carry on with comes first. Neither shows next to a player at the
+        // bottom that already offers the same thing.
+        if (elsewhere != null) item(key = "continue") {
+            app.resona.ui.PhoneContinueCard(
+                title = elsewhere.title,
+                subtitle = stringResource(R.string.sync_continue_from, elsewhere.device),
+                artworkUrl = elsewhere.artworkUrl,
+                onResume = elsewhere.onContinue,
+                onShuffle = null,
+                onOpenAlbum = null,
+                onDismiss = elsewhere.onDismiss,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+        } else if (hero != null && !hasPlayer) item(key = "continue") {
             val heroAlbum = hero.album
             val pb = LocalRowPlayback.current
             app.resona.ui.PhoneContinueCard(
@@ -5691,6 +5796,20 @@ private fun SettingsSwitchRow(
     )
 }
 
+private val app.resona.playback.StreamQuality.label: Int
+    get() = when (this) {
+        app.resona.playback.StreamQuality.Auto -> R.string.settings_quality_auto
+        app.resona.playback.StreamQuality.Original -> R.string.settings_quality_original
+        app.resona.playback.StreamQuality.DataSaver -> R.string.settings_quality_saver
+    }
+
+private val app.resona.playback.StreamQuality.help: Int
+    get() = when (this) {
+        app.resona.playback.StreamQuality.Auto -> R.string.settings_quality_auto_help
+        app.resona.playback.StreamQuality.Original -> R.string.settings_quality_original_help
+        app.resona.playback.StreamQuality.DataSaver -> R.string.settings_quality_saver_help
+    }
+
 @Composable
 private fun SettingsScreen(
     dependencies: ResonaDependencies,
@@ -5719,6 +5838,12 @@ private fun SettingsScreen(
     var audioFade by remember { mutableStateOf(dependencies.appSettings.audioFadeSeconds) }
     var preloadUpcoming by remember { mutableStateOf(dependencies.appSettings.preloadUpcoming) }
     var lightVideo by remember { mutableStateOf(dependencies.appSettings.lightVideoStreams) }
+    var streamQuality by remember { mutableStateOf(dependencies.appSettings.streamQuality) }
+    var showQuality by remember { mutableStateOf(false) }
+    var autoUpdate by remember { mutableStateOf(dependencies.appSettings.autoUpdate) }
+    var checkUpdates by remember { mutableStateOf(dependencies.appSettings.checkForUpdates) }
+    val updater = dependencies.appUpdater
+    val updateState by updater.state.collectAsState()
     var showSpeedSheet by remember { mutableStateOf(false) }
     val controller = rememberMediaController()
     var onlineLyrics by remember { mutableStateOf(dependencies.appSettings.onlineLyrics) }
@@ -5928,6 +6053,14 @@ private fun SettingsScreen(
                     dependencies.appSettings.preloadUpcoming = it
                 },
             )
+            SettingsRow(
+                icon = Icons.Default.NetworkCheck,
+                tile = app.resona.core.designsystem.ResonaTile.Green,
+                title = stringResource(R.string.settings_quality),
+                subtitle = stringResource(R.string.settings_quality_sub),
+                value = stringResource(streamQuality.label),
+                onClick = { showQuality = true },
+            )
             SettingsSwitchRow(
                 icon = Icons.Default.Movie,
                 tile = app.resona.core.designsystem.ResonaTile.Teal,
@@ -6072,7 +6205,90 @@ private fun SettingsScreen(
             )
         }
 
+        SettingsSection(stringResource(R.string.settings_group_updates)) {
+            val status = app.resona.update.updateStatusText(updateState)
+            SettingsRow(
+                icon = Icons.Default.SystemUpdate,
+                tile = app.resona.core.designsystem.ResonaTile.Blue,
+                title = stringResource(R.string.version),
+                subtitle = if (updater.enabled) status ?: stringResource(R.string.update_tap_to_check) else stringResource(R.string.update_debug_build),
+                value = app.resona.BuildConfig.VERSION_NAME,
+                onClick = if (!updater.enabled) null else ({
+                    when (val s = updateState) {
+                        is app.resona.update.UpdateState.Available -> updater.update(s.release)
+                        is app.resona.update.UpdateState.Ready -> updater.install(s.release)
+                        is app.resona.update.UpdateState.Failed ->
+                            if (s.problem == app.resona.update.UpdateProblem.OtherSignature && s.release != null) open(s.release.pageUrl) else updater.check(manual = true)
+                        else -> updater.check(manual = true)
+                    }
+                }),
+            )
+            if (updater.enabled) {
+                SettingsSwitchRow(
+                    icon = Icons.Default.Autorenew,
+                    tile = app.resona.core.designsystem.ResonaTile.Green,
+                    title = stringResource(R.string.update_auto),
+                    subtitle = stringResource(R.string.update_auto_sub),
+                    checked = autoUpdate,
+                    onCheckedChange = {
+                        autoUpdate = it
+                        dependencies.appSettings.autoUpdate = it
+                        if (it) {
+                            checkUpdates = true
+                            dependencies.appSettings.checkForUpdates = true
+                            if (updater.needsPermission()) updater.askToAllowInstalls() else updater.check(manual = true)
+                        }
+                    },
+                )
+                SettingsSwitchRow(
+                    icon = Icons.Default.Notifications,
+                    tile = app.resona.core.designsystem.ResonaTile.Orange,
+                    title = stringResource(R.string.update_check_setting),
+                    subtitle = stringResource(R.string.update_check_setting_sub),
+                    checked = checkUpdates,
+                    onCheckedChange = {
+                        checkUpdates = it
+                        dependencies.appSettings.checkForUpdates = it
+                        if (!it) {
+                            autoUpdate = false
+                            dependencies.appSettings.autoUpdate = false
+                        }
+                    },
+                )
+            }
+        }
+
         Spacer(Modifier.height(8.dp))
+    }
+
+    if (showQuality) {
+        AlertDialog(
+            onDismissRequest = { showQuality = false },
+            title = { Text(stringResource(R.string.settings_quality)) },
+            text = {
+                Column {
+                    app.resona.playback.StreamQuality.entries.forEach { option ->
+                        val pick = {
+                            streamQuality = option
+                            app.resona.playback.StreamChoice.setQuality(dependencies.appSettings, option)
+                            showQuality = false
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = pick).padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            androidx.compose.material3.RadioButton(selected = option == streamQuality, onClick = null)
+                            Column {
+                                Text(stringResource(option.label), style = MaterialTheme.typography.bodyLarge)
+                                Text(stringResource(option.help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showQuality = false }) { Text(stringResource(R.string.action_cancel)) } },
+        )
     }
 
     if (isTv) {
@@ -6084,6 +6300,7 @@ private fun SettingsScreen(
             Triple(Icons.Default.Tune, app.resona.core.designsystem.ResonaTile.Green, stringResource(R.string.settings_group_playback)),
             Triple(Icons.Default.Lock, app.resona.core.designsystem.ResonaTile.Purple, stringResource(R.string.settings_group_privacy)),
             Triple(Icons.Default.Storage, app.resona.core.designsystem.ResonaTile.Gray, stringResource(R.string.settings_group_data)),
+            Triple(Icons.Default.SystemUpdate, app.resona.core.designsystem.ResonaTile.Teal, stringResource(R.string.settings_group_updates)),
         )
         var selectedGroup by rememberSaveable { mutableStateOf(0) }
         var confirmExit by remember { mutableStateOf(false) }

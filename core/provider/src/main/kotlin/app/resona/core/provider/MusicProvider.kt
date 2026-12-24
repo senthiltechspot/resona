@@ -88,6 +88,8 @@ data class StreamOptions(
     val audioOnly: Boolean = false,
     /** Prefer a smaller, widely decodable copy of a video when the provider has one ready. */
     val preferLightVideo: Boolean = true,
+    /** A slow connection (or the user's choice): the smallest form that still sounds fine, if there is one. */
+    val lowBandwidth: Boolean = false,
 )
 
 enum class ProviderConnection { Connected, Syncing, Offline, AuthenticationRequired }

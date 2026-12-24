@@ -644,6 +644,22 @@ class ServerStore(dataDir: File) : AutoCloseable {
         deviceName = rs.getString("device_name"),
     )
 
+    // --- media tokens (hashes only) ----------------------------------------------------------------
+
+    fun saveMediaToken(tokenHash: String, userId: String, sessionHash: String, expiresAtMs: Long) {
+        exec("INSERT OR REPLACE INTO media_tokens(token_hash, user_id, session_hash, expires_at_ms) VALUES (?, ?, ?, ?)", tokenHash, userId, sessionHash, expiresAtMs)
+    }
+
+    /** (user id, session hash, expiry) behind a media token's hash. */
+    fun mediaToken(tokenHash: String): Triple<String, String, Long>? =
+        query("SELECT user_id, session_hash, expires_at_ms FROM media_tokens WHERE token_hash = ?", tokenHash) {
+            Triple(it.getString("user_id")!!, it.getString("session_hash")!!, it.getLong("expires_at_ms"))
+        }.firstOrNull()
+
+    fun deleteExpiredMediaTokens(nowMs: Long) {
+        exec("DELETE FROM media_tokens WHERE expires_at_ms < ?", nowMs)
+    }
+
     fun deleteExpiredSessions() {
         exec("DELETE FROM sessions WHERE expires_epoch_ms < ?", System.currentTimeMillis())
     }
@@ -707,6 +723,12 @@ class ServerStore(dataDir: File) : AutoCloseable {
                 track_id TEXT PRIMARY KEY, title TEXT, artist_name TEXT, album_title TEXT, year INTEGER,
                 updated_at_ms INTEGER NOT NULL,
                 orig_title TEXT, orig_artist_name TEXT, orig_album_title TEXT, orig_year INTEGER
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS media_tokens (
+                token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, session_hash TEXT NOT NULL,
+                expires_at_ms INTEGER NOT NULL
             )
             """,
             "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",

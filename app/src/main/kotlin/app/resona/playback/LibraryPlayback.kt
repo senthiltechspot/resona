@@ -83,7 +83,7 @@ class LibraryPlayback(
         rows: List<LibraryTrackRow>,
         allowNetwork: Boolean = true,
     ): List<MediaItem> {
-        val downloaded = if (rows.any { StreamChoice.isVideo(it.mimeType) }) {
+        val downloaded = if (StreamChoice.lowBandwidth || rows.any { StreamChoice.isVideo(it.mimeType) }) {
             repository.offlineRecordingIds().first().toSet()
         } else emptySet()
         return rows.mapNotNull { row -> mediaItem(row, allowNetwork, row.recordingId in downloaded) }
@@ -93,10 +93,10 @@ class LibraryPlayback(
     private suspend fun mediaItem(row: LibraryTrackRow, allowNetwork: Boolean, downloaded: Boolean): MediaItem? {
         val localUri = repository.completedLocalUri(row.recordingId)
         val isVideo = StreamChoice.isVideo(row.mimeType)
-        // A downloaded video plays its kept original (found in the cache by the plain key); others
-        // may stream lighter: only the sound in Music mode, or the server's 720p copy.
+        // A download plays its kept original (found in the cache by the plain key); others may stream
+        // lighter: see StreamChoice.
         val uri = localUri ?: if (allowNetwork) {
-            val result = if (isVideo && !downloaded) provider.streamUri(TrackId(row.remoteId), StreamChoice.options(row.mimeType))
+            val result = if (!downloaded) provider.streamUri(TrackId(row.remoteId), StreamChoice.options(row.mimeType))
                 else provider.streamUri(TrackId(row.remoteId))
             when (result) {
                 is ProviderResult.Success -> result.value

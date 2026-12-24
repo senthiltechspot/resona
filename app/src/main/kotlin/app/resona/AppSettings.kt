@@ -70,6 +70,32 @@ class AppSettings(context: Context) : SettingsBackup.Preferences, PlaybackTuning
         get() = prefs.getBoolean(KEY_LIGHT_VIDEO, true)
         set(value) { prefs.edit().putBoolean(KEY_LIGHT_VIDEO, value).apply() }
 
+    /** How songs stream; Auto uses the server's small copies only while the connection is slow. */
+    var streamQuality: app.resona.playback.StreamQuality
+        get() = prefs.getString(KEY_STREAM_QUALITY, null)
+            ?.let { saved -> app.resona.playback.StreamQuality.entries.firstOrNull { it.name == saved } }
+            ?: app.resona.playback.StreamQuality.Auto
+        set(value) { prefs.edit().putString(KEY_STREAM_QUALITY, value.name).apply() }
+
+    /** Fetch and install new versions from the project's GitHub releases without asking each time. */
+    var autoUpdate: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_UPDATE, false)
+        set(value) { prefs.edit().putBoolean(KEY_AUTO_UPDATE, value).apply() }
+
+    /** Look for new versions at all (at most every few hours, when the app opens). */
+    var checkForUpdates: Boolean
+        get() = prefs.getBoolean(KEY_CHECK_UPDATES, true)
+        set(value) { prefs.edit().putBoolean(KEY_CHECK_UPDATES, value).apply() }
+
+    var lastUpdateCheckMs: Long
+        get() = prefs.getLong(KEY_UPDATE_CHECKED, 0L)
+        set(value) { prefs.edit().putLong(KEY_UPDATE_CHECKED, value).apply() }
+
+    /** The version whose banner the user closed; a newer one shows it again. */
+    var dismissedUpdate: String?
+        get() = prefs.getString(KEY_UPDATE_DISMISSED, null)
+        set(value) { prefs.edit().putString(KEY_UPDATE_DISMISSED, value).apply() }
+
     /**
      * Returns true if the current active network allows transfers.
      * When [wifiOnlyTransfers] is enabled, only unmetered networks are allowed.
@@ -177,6 +203,11 @@ class AppSettings(context: Context) : SettingsBackup.Preferences, PlaybackTuning
         const val KEY_ARTIST_IMAGES = "artist_images_online"
         const val KEY_ONLINE_LYRICS = "online_lyrics"
         const val KEY_LIGHT_VIDEO = "light_video_streams"
+        const val KEY_STREAM_QUALITY = "stream_quality"
+        const val KEY_AUTO_UPDATE = "auto_update"
+        const val KEY_CHECK_UPDATES = "check_for_updates"
+        const val KEY_UPDATE_CHECKED = "update_checked_ms"
+        const val KEY_UPDATE_DISMISSED = "update_dismissed"
         const val KEY_WIFI_ONLY = "wifi_only_transfers"
         const val KEY_OFFLINE_MODE = "offline_mode"
         const val KEY_QUEUE_INDEX = "last_queue_index"

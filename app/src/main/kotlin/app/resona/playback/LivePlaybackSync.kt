@@ -68,6 +68,9 @@ private const val SAVE_EVERY_MS = 30_000L
 fun LivePlaybackSync(session: PlaybackSyncSession?, provider: Any?, player: Player?, isPlaying: Boolean) {
     if (session == null || player == null) return
     val scope = rememberCoroutineScope()
+    // Still playing while it waits for data: on a slow connection the buffering pauses must not
+    // look like stopping and starting again, or two devices keep taking over from each other.
+    val isPlaying = rememberWantsToPlay(player, isPlaying)
     val playing by rememberUpdatedState(isPlaying)
 
     // Saving: claim on start, routine saves while playing, one save when this device stops.
@@ -127,6 +130,27 @@ fun LivePlaybackSync(session: PlaybackSyncSession?, provider: Any?, player: Play
             }
         }
     }
+}
+
+/** Playing, or about to go on as soon as enough has loaded. */
+fun Player.wantsToPlay(): Boolean = playWhenReady && playbackState != Player.STATE_ENDED && playbackState != Player.STATE_IDLE &&
+    playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+
+@Composable
+private fun rememberWantsToPlay(player: Player, isPlaying: Boolean): Boolean {
+    var wants by remember(player) { mutableStateOf(isPlaying) }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onEvents(p: Player, events: Player.Events) {
+                // Buffering before the first note isn't playing yet; buffering after it still is.
+                wants = p.isPlaying || (wants && p.wantsToPlay())
+            }
+        }
+        wants = player.isPlaying
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    return wants
 }
 
 private fun apply(command: PlaybackEvent.Command, player: Player) {
@@ -264,7 +288,7 @@ fun RemotePlaybackBar(
     }
 }
 
-private fun formatClock(ms: Long): String {
+internal fun formatClock(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)
     val h = total / 3600
     val m = (total % 3600) / 60

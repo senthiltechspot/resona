@@ -107,7 +107,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.coil.compose)
-    implementation(libs.play.app.update)
     implementation(libs.zxing.core)
     implementation(libs.play.code.scanner)
     implementation(libs.okhttp)

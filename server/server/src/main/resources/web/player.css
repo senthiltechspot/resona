@@ -64,7 +64,10 @@
 .np-card { background: var(--raised-2); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--muted); }
 .np-card strong { color: var(--text); font-size: 14px; }
 .queue-list { display: flex; flex-direction: column; gap: 2px; }
-.queue-row { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 6px; cursor: pointer; }
+.queue-row { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 6px; cursor: pointer; user-select: none; }
+#view .queue-now { scroll-margin-top: 80px; margin-top: 16px; }
+.queue-previous .queue-row { opacity: .72; }
+.queue-previous .queue-row:hover, .queue-previous .queue-row:focus-within { opacity: 1; }
 .queue-row:hover { background: rgb(255 255 255 / .07); }
 .queue-row.current .q-title { color: var(--accent); }
 .queue-row .art { width: 44px; height: 44px; font-size: 16px; }

@@ -29,6 +29,7 @@ class PlaybackSyncSessionTest {
     /** What GET /api/playback answers; PUT answers 409 while [otherDeviceTookOver]. */
     @Volatile private var remoteState: String = """{"state":null}"""
     @Volatile private var otherDeviceTookOver = false
+    @Volatile private var saveFails = false
 
     private val device = PlaybackDevice("android-test-device-1", "Pixel Test")
 
@@ -44,6 +45,7 @@ class PlaybackSyncSessionTest {
                     path == "/api/auth/login" -> MockResponse().setBody("""{"token":"tok"}""")
                     path == "/api/history" -> MockResponse().setResponseCode(201).setBody("""{"id":7}""")
                     path == "/api/playback" && request.method == "GET" -> MockResponse().setBody(remoteState)
+                    path == "/api/playback" && saveFails -> MockResponse().setResponseCode(503)
                     path == "/api/playback" && otherDeviceTookOver ->
                         MockResponse().setResponseCode(409).setBody("""{"error":"Playing on another device","deviceName":"Firefox on Linux","updatedAtMs":500}""")
                     path == "/api/playback" -> MockResponse().setBody("""{"updatedAtMs":100}""")
@@ -133,6 +135,31 @@ class PlaybackSyncSessionTest {
         remoteState = """{"state":{"deviceId":"${device.id}","trackId":"t2","positionMs":0,"playing":false,"queueIndex":0,"updatedAtMs":900,"queue":[]}}"""
         session.poll(playingHere = false)
         assertNull(session.bar.value)
+    }
+
+    @Test fun `another device's routine save doesn't stop a start the server hasn't accepted yet`() = runTest {
+        var paused = 0
+        val session = PlaybackSyncSession(provider(), snapshot = { local }, pause = { paused++ }, now = { 1_000 })
+        val web = SyncedPlayback(
+            deviceId = "web-1234567890", deviceName = "Firefox", trackId = "t2", positionMs = 0,
+            playing = true, queue = listOf("t2"), queueIndex = 0, updatedAtMs = 900,
+        )
+        // Play is pressed here, but the claim doesn't get through (weak signal).
+        saveFails = true
+        session.onPlaybackStarted()
+        session.onState(web, serverTimeMs = 1_000, playingHere = true)
+        assertEquals(0, paused)
+        assertNull(session.bar.value)
+
+        // The next routine save repeats the claim; after that, a later start elsewhere wins as usual.
+        saveFails = false
+        session.save()
+        assertEquals("true", bodies.last().second["takeover"]!!.jsonPrimitive.content)
+        session.save()
+        assertEquals("false", bodies.last().second["takeover"]!!.jsonPrimitive.content)
+        session.onState(web, serverTimeMs = 1_000, playingHere = true)
+        assertEquals(1, paused)
+        assertIs<SyncBar.PlayingElsewhere>(session.bar.value)
     }
 
     @Test fun `continuing adds the time the other device kept playing`() {

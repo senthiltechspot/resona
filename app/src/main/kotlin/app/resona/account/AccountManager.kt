@@ -75,6 +75,7 @@ class AccountManager(
                 val verified = result.value
                 val id = current()?.id ?: UUID.randomUUID().toString()
                 val providerId = blueprint.providerId.value
+                serverClient = null
                 credentials.put(handle(id, providerId), verified.secret ?: blueprint.secret.orEmpty())
                 val extras = blueprint.extras + verified.extras
                 // A user-supplied account label wins over the host-derived name.
@@ -135,8 +136,26 @@ class AccountManager(
         ),
     )
 
+    /**
+     * The client for the signed-in Resona Server account (streams and artwork use it to keep their
+     * media token fresh), or null for other backends. Reads the credential store: not on main.
+     */
+    fun serverClient(): app.resona.server.ResonaServerClient? {
+        val record = current()?.takeIf { it.providerId == "resona_server" } ?: return null
+        serverClient?.let { (forRecord, client) -> if (forRecord == record) return client }
+        val client = (providerFor(record) as? app.resona.provider.ResonaServerProvider)?.client ?: return null
+        serverClient = record to client
+        return client
+    }
+
+    @Volatile private var serverClient: Pair<AccountRecord, app.resona.server.ResonaServerClient>? = null
+
     fun signOut() {
-        current()?.let { credentials.remove(handle(it.id, it.providerId)) }
+        serverClient = null
+        current()?.let {
+            credentials.remove(handle(it.id, it.providerId))
+            credentials.remove(ServerSessions.handleFor(it.id))
+        }
         prefs.edit().clear().apply()
     }
 

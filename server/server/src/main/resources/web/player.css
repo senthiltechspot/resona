@@ -64,7 +64,7 @@
 .np-card { background: var(--raised-2); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--muted); }
 .np-card strong { color: var(--text); font-size: 14px; }
 .queue-list { display: flex; flex-direction: column; gap: 2px; }
-.queue-row { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 6px; cursor: pointer; user-select: none; }
+.queue-row { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 6px; cursor: pointer; -webkit-user-select: none; user-select: none; }
 #view .queue-now { scroll-margin-top: 80px; margin-top: 16px; }
 .queue-previous .queue-row { opacity: .72; }
 .queue-previous .queue-row:hover, .queue-previous .queue-row:focus-within { opacity: 1; }
@@ -75,6 +75,7 @@
 .q-sub { font-size: 13px; color: var(--muted); }
 .queue-row .icon-btn { width: 32px; height: 32px; opacity: 0; }
 .queue-row:hover .icon-btn, .queue-row:focus-within .icon-btn { opacity: 1; }
+@media (hover: none) { .queue-row .icon-btn { opacity: 1; } }
 .video-box { background: #000; border-radius: var(--radius-hero); overflow: hidden; }
 .video-box video { display: block; width: 100%; max-height: 70vh; background: #000; }
 
@@ -139,12 +140,14 @@
 /* Phone: compact player bar and a bottom tab bar. */
 .mobile-nav { display: none; }
 @media (max-width: 900px) {
+  /* The page reaches the screen edges: the status bar and tab bar take its colour, in light mode too. */
+  body { --shell: var(--panel); }
   .shell { grid-template-rows: minmax(0, 1fr) auto auto; grid-template-areas: "main" "player" "mnav"; }
   .playerbar {
     height: auto; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 8px 12px 6px;
     background: var(--raised-2); margin: 0 8px; border-radius: 8px; position: relative; cursor: pointer;
   }
-  .playerbar .timeline { position: absolute; left: 8px; right: 8px; bottom: 0; max-width: none; }
+  .playerbar .timeline { position: absolute; left: 8px; right: 8px; bottom: 0; width: auto; max-width: none; }
   .playerbar .timeline span { display: none; }
   .playerbar #seek { height: 4px; }
   .transport { flex-direction: row; }
@@ -158,6 +161,20 @@
   .mobile-nav a { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); text-decoration: none; }
   .mobile-nav a.active { color: var(--text); }
   .mobile-nav .ico { width: 24px; height: 24px; }
+  .mobile-nav a, .playerbar { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  /* On the Playing page the bar becomes the full controls. */
+  .at-np .playerbar { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 12px 16px; border-radius: var(--radius-panel); cursor: default; }
+  .at-np .np-art-btn .art { width: 48px; height: 48px; }
+  .at-np .transport { flex-direction: column-reverse; gap: 8px; }
+  .at-np .playerbar .timeline { position: static; width: 100%; }
+  .at-np .playerbar .timeline span { display: block; }
+  .at-np .playerbar #seek { height: 28px; }
+  .at-np .playerbar #seek::-webkit-slider-thumb { opacity: 1; }
+  .at-np .controls { width: 100%; max-width: 360px; justify-content: space-between; }
+  .at-np .controls .icon-btn, .at-np .controls #shuffleBtn, .at-np .controls #repeatBtn, .at-np .controls #prevBtn { display: inline-grid; width: 44px; height: 44px; }
+  .at-np .controls .icon-btn .ico { width: 22px; height: 22px; }
+  .at-np .play-btn { width: 56px; height: 56px; }
+  .at-np .play-btn .ico { width: 24px; height: 24px; }
   .np-view, .editor-body { grid-template-columns: minmax(0, 1fr); }
   .np-side, .editor-side { position: static; }
   .line { grid-template-columns: 84px minmax(0, 1fr) auto; }

@@ -2,14 +2,19 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="dark light" />
 <title>Resona</title>
 <meta name="description" content="Resona web player: your own music and videos, streamed from your own server." />
 <meta name="robots" content="noindex, nofollow" />
 <link rel="icon" href="/web/icon.svg" type="image/svg+xml" />
 <link rel="apple-touch-icon" href="/web/apple-touch-icon.png" />
-<meta name="theme-color" content="#07110F" />
+<link rel="manifest" href="/web/manifest.webmanifest" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="Resona" />
+<meta name="theme-color" content="#121513" media="(prefers-color-scheme: dark)" />
+<meta name="theme-color" content="#EEF2F0" media="(prefers-color-scheme: light)" />
 <link rel="stylesheet" href="/web/tokens.css" />
 <link rel="stylesheet" href="/web/base.css" />
 <link rel="stylesheet" href="/web/app.css" />
@@ -63,6 +68,7 @@
             <a class="menu-item admin-only" role="menuitem" href="/dashboard">Server dashboard</a>
             <a class="menu-item" role="menuitem" href="#/history">History</a>
             <a class="menu-item" role="menuitem" href="/dashboard#/account">Account &amp; password</a>
+            <button class="menu-item hidden" role="menuitem" type="button" id="installApp">Add to Home Screen</button>
             <button class="menu-item" role="menuitem" type="button" id="signOut">Sign out</button>
           </div>
         </div>
@@ -120,6 +126,7 @@
 <script src="/web/js/video.js"></script>
 <script src="/web/js/history.js"></script>
 <script src="/web/js/sync.js"></script>
+<script src="/web/js/install.js"></script>
 <script src="/web/js/app.js"></script>
 </body>
 </html>

@@ -98,6 +98,8 @@ failures have visible states with retry; no measured latency claim is made.
   controls and "Play here". Home's Continue card hides while either shows. Android TV keeps its bar.
 - The queue has Previous, Now playing and Next up sections, opens at the current song, and every row
   can be tapped (app and web player).
+- Web player on phones: fields use 16 px text (iPhone zooms in below that), bars respect the safe areas,
+  the Playing page has 44 px controls, and pages below a tab have a back button.
 - Setup looks for servers by itself; the scan ends after 20 seconds and can be repeated.
 - Settings → App updates: checking, download progress, ready, installing and each failure have their own
   text and a way to try again.

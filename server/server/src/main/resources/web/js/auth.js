@@ -51,7 +51,7 @@
 
   // --- sign in ----------------------------------------------------------------------------------
   function signIn(message) {
-    const user = field('Username', { autocomplete: 'username', required: true, id: 'username' });
+    const user = field('Username', { autocomplete: 'username', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', required: true, id: 'username' });
     const pw = field('Password', { type: 'password', autocomplete: 'current-password', required: true, id: 'password' });
     const button = R.el('button', 'btn primary', 'Sign in', { type: 'submit' });
     const error = R.el('p', 'error', message || '', { role: 'alert' });
@@ -65,7 +65,7 @@
 
   // --- first run --------------------------------------------------------------------------------
   function setup() {
-    const user = field('Username', { autocomplete: 'username', required: true, minlength: 2, maxlength: 40 });
+    const user = field('Username', { autocomplete: 'username', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', required: true, minlength: 2, maxlength: 40 });
     const pw = field('Password', { type: 'password', autocomplete: 'new-password', required: true, minlength: MIN });
     const again = field('Password again', { type: 'password', autocomplete: 'new-password', required: true });
     const button = R.el('button', 'btn primary', 'Create account', { type: 'submit' });

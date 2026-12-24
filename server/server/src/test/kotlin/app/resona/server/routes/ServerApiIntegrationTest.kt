@@ -344,6 +344,21 @@ class ServerApiIntegrationTest {
     }
 
     @Test
+    fun `the web player installs as an app - manifest and icons are served without signing in`() {
+        for (page in listOf("/", "/dashboard")) {
+            assertTrue("""<link rel="manifest" href="/web/manifest.webmanifest" />""" in call("GET", page, null).second, page)
+        }
+        fun type(path: String) = client.newCall(Request.Builder().url("$baseUrl$path").build()).execute().use { it.code to it.header("Content-Type") }
+        assertEquals(200 to "application/manifest+json", type("/web/manifest.webmanifest"))
+        val manifest = Json.parseToJsonElement(call("GET", "/web/manifest.webmanifest", null).second).jsonObject
+        assertEquals("/", manifest.getValue("scope").jsonPrimitive.content)
+        assertEquals("standalone", manifest.getValue("display").jsonPrimitive.content)
+        val icons = manifest.getValue("icons").jsonArray.map { it.jsonObject.getValue("src").jsonPrimitive.content }
+        assertEquals(3, icons.size)
+        for (icon in icons + "/web/apple-touch-icon.png") assertEquals(200 to "image/png", type(icon), icon)
+    }
+
+    @Test
     fun `plays are recorded per device and playback syncs between a user's devices`() {
         store.createUser(ServerUser("u-1", "listener", ServerUser.ROLE_USER, 2L), BCrypt.hashpw("listenpass", BCrypt.gensalt()))
         store.createUser(ServerUser("u-2", "other", ServerUser.ROLE_USER, 3L), BCrypt.hashpw("otherpass", BCrypt.gensalt()))

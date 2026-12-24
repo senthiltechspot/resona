@@ -192,6 +192,8 @@ type for your OS: `deb`, `rpm`, `dmg`, `msi`).
 
 - **Browser (Linux/macOS/Windows)**: open `http://<server>:8169/`, sign in, click any track.
   Video files open in a player overlay; audio keeps playing while you browse.
+- **iPhone and iPad**: open the server's address in Safari, then Share → **Add to Home Screen**. The
+  player opens full screen from its own icon; sign in there once.
 - **Android**: build with `./gradlew :app:assembleDebug`, then connect with the server URL,
   username and password. Cleartext HTTP is allowed only if you opt in per account (LAN use).
 

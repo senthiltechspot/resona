@@ -120,8 +120,10 @@ data: {"action":"pause","targetDeviceId":"android-test-device-1","fromDeviceName
         assertEquals("Midnight City", bar.state.title)
         assertEquals("M83", bar.state.artist)
         assertEquals(240_000, bar.state.durationMs)
-        assertEquals(RemotePlaybackAction.Pause, commands.single().action)
-        assertEquals("Firefox on Linux", commands.single().fromDeviceName)
+        // The test server repeats the frames on every reconnect, so a second copy may already be here.
+        val command = commands.first()
+        assertEquals(RemotePlaybackAction.Pause, command.action)
+        assertEquals("Firefox on Linux", command.fromDeviceName)
         assertEquals(0, paused)
 
         // The stream ended: it reconnects (again with backoff) and gets the state again first.

@@ -362,7 +362,7 @@ const Player = (() => {
     const queueTab = R.el('a', 'mode-btn' + (active === 'queue' ? ' active' : ''), [R.icon('queue', 'sm'), 'Queue'], { href: '#/now-playing/queue' });
     const modes = Library.modeSwitch(active === 'queue' ? null : active);
     modes.append(queueTab);
-    const row = R.el('div', 'np-tabs-row', [modes, R.el('span', 'spacer'), R.el('a', 'btn ghost small', [R.icon('edit', 'sm'), 'Edit lyrics'], { href: '#/lyrics/' + encodeURIComponent(s.lyrics.from || t.id) })]);
+    const row = R.el('div', 'np-tabs-row', [modes, R.el('span', 'spacer'), R.el('a', 'btn ghost small np-edit' + (active === 'lyrics' ? '' : ' not-lyrics'), [R.icon('edit', 'sm'), R.el('span', 'lbl', 'Edit lyrics')], { href: '#/lyrics/' + encodeURIComponent(s.lyrics.from || t.id), 'aria-label': 'Edit lyrics', title: 'Edit lyrics' })]);
     const body = R.el('div');
     const mainCol = R.el('div', 'np-main', [row, body]);
     const side = R.el('aside', 'np-side', [

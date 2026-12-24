@@ -284,6 +284,8 @@ const RESONA = (() => {
     back: 'M15 18l-6-6 6-6',
     forward: 'M9 18l6-6-6-6',
     down: 'M6 9l6 6 6-6',
+    share: 'M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2',
+    addBox: 'M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zM12 8v8M8 12h8',
     shuffle: 'M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5',
     repeat: 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3',
     lyrics: 'M4 5h16v11H8l-4 4zM8 9h8M8 12h5',

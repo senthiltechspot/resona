@@ -147,9 +147,9 @@ const VideoView = (() => {
 
     const info = R.el('div', 'vinfo', [
       R.el('div', 'ellipsis', [R.el('h1', 'vh1', track.title), R.el('div', 'muted', [track.artistName, R.formatOf(track), R.fmtTime(track.durationMs), track.addedAtMs ? 'Added ' + R.fmtDate(track.addedAtMs) : null].filter(Boolean).join(' · '))]),
-      R.el('div', 'btn-row', [
+      R.el('div', 'btn-row np-tabs-row', [
         Library.modeSwitch('video'),
-        R.el('a', 'btn ghost small', [R.icon('edit', 'sm'), 'Edit lyrics'], { href: '#/lyrics/' + encodeURIComponent(track.id) }),
+        R.el('a', 'btn ghost small np-edit', [R.icon('edit', 'sm'), R.el('span', 'lbl', 'Edit lyrics')], { href: '#/lyrics/' + encodeURIComponent(track.id), 'aria-label': 'Edit lyrics', title: 'Edit lyrics' }),
       ]),
     ]);
     const keys = R.el('div', 'vkeys', [['K / Space', 'play'], ['J / L', '10 s back / forward'], ['← →', '5 s'], ['↑ ↓', 'volume'], ['F', 'full screen'], ['T', 'theatre'], ['M', 'mute'], ['C', 'subtitles'], ['I', 'picture in picture'], ['N', 'next'], ['0–9', 'jump to 0–90%']]

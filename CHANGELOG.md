@@ -5,6 +5,20 @@ the server and the Android app share one version (`resonaVersion` in `gradle.pro
 
 ## [Unreleased]
 
+## [0.2.14]
+
+### Added
+- **Web player: install it on an iPhone, iPad or computer.** Opened from the Home Screen it runs full
+  screen with its own icon. On an iPhone, Account → Add to Home Screen shows the steps; Chrome and Edge
+  show their own install prompt.
+- **Web player on phones:** the Playing page has full controls (seek, previous, shuffle, repeat), and
+  album and artist pages have a back button. Music, Video, Lyrics and Queue sit on one line.
+
+### Fixed
+- Web player on phones: the page no longer zooms in when you tap a text field, the status and tab bars
+  match the page in light mode, albums and artists open on the first tap instead of the second, the
+  username keyboard starts in lowercase, and "Remove from queue" is visible without a mouse.
+
 ## [0.2.13]
 
 ### Added

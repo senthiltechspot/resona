@@ -98,6 +98,7 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) .quick { background: rgb(0 0 0 / .05); }
   :root:not([data-theme="dark"]) .quick:hover { background: rgb(0 0 0 / .1); }
+  :root:not([data-theme="dark"]) .hero { background: none; }
 }
 
 /* Cards */
@@ -188,19 +189,23 @@
 .browse-tile:hover { text-decoration: none; filter: brightness(1.1); }
 
 @media (max-width: 900px) {
-  .shell { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "player"; padding: 0; gap: 0; }
+  .shell { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "player"; gap: 0;
+    padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
   .side { display: none; }
   .main { border-radius: 0; }
   .view { padding: 4px 16px 32px; }
-  .hero { margin: -68px -16px 0; padding: 40px 16px 20px; }
+  .hero { margin: calc(-68px - env(safe-area-inset-top)) -16px 0; padding: calc(76px + env(safe-area-inset-top)) 16px 20px; }
   .hero .art { width: 160px; height: 160px; }
-  .topbar { padding: 10px 16px; }
+  .topbar { padding: calc(10px + env(safe-area-inset-top)) 16px 10px; }
   .tracks th.album, .tracks td.album, .tracks th.fmt, .tracks td.fmt, .tracks th.ly, .tracks td.ly { display: none; }
   .search-top { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
   .top-actions .btn { display: none; }
-  .nav-arrows { display: none; }
+  .at-tab .nav-arrows, #navForward { display: none; }
+  .nav-arrows .icon-btn { width: 40px; height: 40px; }
+  .topbar { flex-wrap: nowrap; }
+  .top-search { flex-basis: 0; min-width: 0; }
   .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .quick { height: 56px; gap: 10px; }
   .quick .art { width: 56px; height: 56px; }
@@ -261,8 +266,10 @@
 .sync-bar .sync-fill { position: relative; height: 3px; width: 0; background: var(--accent); transition: width .5s linear; }
 .sync-bar .sync-seek.readonly { cursor: default; }
 .sync-bar .sync-seek:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 900px) {
+  .sync-bar { bottom: calc(152px + env(safe-area-inset-bottom)); }
+}
 @media (max-width: 640px) {
-  .sync-bar { bottom: calc(var(--playerbar-h, 88px) + 64px); }
   .sync-bar.live { flex-wrap: wrap; }
   .sync-bar.live .sync-text { flex: 1 1 60%; }
 }
@@ -339,3 +346,36 @@
 .side-sort:empty { display: none; }
 .side-sort .sort-wrap select { height: 30px; min-width: 0; font-size: 13px; padding: 0 28px 0 10px; background-color: transparent; border-color: transparent; color: var(--muted); }
 .side-sort .sort-wrap select:hover, .side-sort .sort-wrap select:focus { color: var(--text); border-color: var(--line, var(--raised-2)); }
+
+/*
+ * Touch screens. When hovering reveals a hidden control, iPhone spends the first tap on showing it and
+ * needs a second one to open the item, so nothing appears on hover here. Tapping the item itself
+ * opens or plays it.
+ */
+@media (hover: none) {
+  .card .play-fab, .quick .play-fab { display: none; }
+  .tracks tr.track:hover .num .n { display: inline; }
+  .tracks tr.track:hover .num .row-play { display: none; }
+  .card:hover { background: transparent; }
+}
+/*
+ * The tabs stay on one line. When their column is narrow (a phone, or a small desktop window) they share
+ * the width equally and "Edit lyrics" becomes a round button, shown on the Lyrics tab.
+ */
+.np-main, .vinfo { container-type: inline-size; }
+@container (max-width: 600px) {
+  .np-tabs-row { flex-wrap: nowrap; gap: 8px; width: 100%; }
+  .mode-switch { display: flex; flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; }
+  .mode-btn { flex: 1 1 0; min-width: 0; height: 40px; padding: 0; justify-content: center; }
+  .mode-btn:disabled { display: none; } /* no video for this song */
+  .np-tabs-row .spacer, .btn.np-edit .lbl, .btn.np-edit.not-lyrics { display: none; }
+  .btn.np-edit { flex: none; width: 48px; height: 48px; padding: 0; border-color: transparent; background: var(--panel); }
+}
+/* Four tabs leave no room for icons beside the names. */
+@container (max-width: 460px) {
+  .mode-switch:not(:has(:disabled)) .ico { display: none; }
+}
+@container (max-width: 310px) {
+  .mode-switch .ico { display: none; }
+  .mode-btn { font-size: 13px; }
+}

@@ -64,6 +64,10 @@
   function setActive(r) {
     document.querySelectorAll('[data-route]').forEach((a) => a.classList.toggle('active', a.dataset.route === r.name || (r.name === 'home' && a.dataset.route === 'home' && !location.hash)));
     const np = r.name === 'now-playing';
+    // On a phone the player bar grows into full controls on the Playing page, and pages below a
+    // tab get a back button (an app on the Home Screen has no browser buttons).
+    app.classList.toggle('at-np', np);
+    app.classList.toggle('at-tab', ['home', 'search', 'library', 'now-playing'].includes(r.name));
     const tab = np ? (r.arg || (Player.current() && R.isVideo(Player.current()) ? 'video' : 'lyrics')) : '';
     $('lyricsBtn').classList.toggle('on', np && tab === 'lyrics');
     $('queueBtn').classList.toggle('on', np && tab === 'queue');
